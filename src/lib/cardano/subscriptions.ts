@@ -23,7 +23,6 @@ import {
 
 const CYCLE_MS = 600_000;
 const MAX_TX_WINDOW_MS = 120_000;
-const KOIOS_TIP_URL = "https://preprod.koios.rest/api/v1/tip";
 const LOVELACE = "lovelace";
 const SUBSCRIPTION_TIER_FEES = {
   Bronze: BigInt(10_000_000),
@@ -218,25 +217,18 @@ function memberUnits(id: number, policyId: string): { referenceUnit: string; use
   };
 }
 
-async function getValiditySlots(
-  latestSlot: string,
-): Promise<{ start: number; end: number; endTime: number }> {
+function getValiditySlots(latestBlock: {
+  slot: string;
+  time: number;
+}): { start: number; end: number; endTime: number } {
   const config = SLOT_CONFIG_NETWORK.preprod;
-  const response = await fetch(KOIOS_TIP_URL, { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error(`Koios tip lookup failed with HTTP ${response.status}.`);
-  }
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload) || payload.length !== 1) {
-    throw new Error("Koios returned an invalid Preprod tip.");
-  }
-  const tip = payload[0] as { abs_slot?: unknown };
-  if (!Number.isSafeInteger(tip.abs_slot) || Number(tip.abs_slot) < 0) {
-    throw new Error("Koios returned an invalid Preprod slot.");
-  }
-  const start = Math.max(Number(latestSlot), Number(tip.abs_slot)) + 1;
+  const elapsedSlots = Math.max(
+    0,
+    Math.ceil((Date.now() - chainTimeMs(latestBlock.time)) / config.slotLength),
+  );
+  const end = Number(latestBlock.slot) + elapsedSlots + 30;
   const windowSlots = Math.ceil(MAX_TX_WINDOW_MS / config.slotLength);
-  const end = start + windowSlots;
+  const start = end - windowSlots;
   return { start, end, endTime: slotToBeginUnixTime(end, config) };
 }
 
@@ -333,6 +325,136 @@ export async function getWalletMemberVaults(wallet: BrowserWallet): Promise<Vaul
   const balance = await wallet.getBalance();
   const heldAssets = new Set(balance.filter((asset) => BigInt(asset.quantity) > BigInt(0)).map((asset) => asset.unit));
   return vaults.filter((vault) => heldAssets.has(vault.userUnit));
+}
+
+type BlockfrostTxOutput = {
+  output_index: number;
+  address: string;
+  amount: Array<{ unit: string; quantity: string }>;
+  inline_datum?: string;
+};
+
+export async function fetchVaultFromTransaction(
+  txHash: string,
+): Promise<VaultRecord> {
+  const projectId =
+    process.env.BLOCKFROST_PREPROD_PROJECT_ID?.trim() ||
+    process.env.BLOCKFROST_API_KEY?.trim();
+  if (!projectId) {
+    throw new Error("BLOCKFROST_PREPROD_PROJECT_ID is required.");
+  }
+
+  const response = await fetch(
+    `https://cardano-preprod.blockfrost.io/api/v0/txs/${txHash}/utxos`,
+    {
+      headers: { project_id: projectId },
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Blockfrost transaction UTxO lookup failed with HTTP ${response.status}.`);
+  }
+
+  const payload: unknown = await response.json();
+  if (!payload || typeof payload !== "object" || !("outputs" in payload)) {
+    throw new Error("Blockfrost returned an invalid transaction UTxO response.");
+  }
+  const deployment = await getDeployment();
+  const output = (payload.outputs as BlockfrostTxOutput[]).find(
+    (item) =>
+      item.inline_datum &&
+      item.amount.some((asset) =>
+        asset.unit.startsWith(deployment.subscriptionHash + CIP68_100_PREFIX),
+      ),
+  );
+  if (!output?.inline_datum) {
+    throw new Error(`Transaction ${txHash} has no continuing vault output.`);
+  }
+  const outputIndex = output.output_index;
+  const utxo: UTxO = {
+    input: { txHash, outputIndex },
+    output: {
+      address: output.address,
+      amount: output.amount,
+      plutusData: output.inline_datum,
+    },
+  };
+  const datum = utxoDatum(utxo);
+  const fields = metadata(datum);
+  const id = asInteger(getField(fields, "member_id"), "member_id");
+  const cycles = asInteger(getField(fields, "paid_cycles"), "paid_cycles");
+  const nextChargeAt = asInteger(
+    getField(fields, "next_charge_at"),
+    "next_charge_at",
+  );
+  const ownerHash = asBytes(getField(fields, "owner"), "owner");
+  const tier = tierForCycles(cycles);
+  const { referenceUnit, userUnit } = memberUnits(
+    id,
+    deployment.subscriptionHash,
+  );
+  const referenceAsset = output.amount.find(
+    (asset) => asset.unit === referenceUnit,
+  );
+  if (!referenceAsset || BigInt(referenceAsset.quantity) !== BigInt(1)) {
+    throw new Error(`Transaction ${txHash} output ${outputIndex} has no reference NFT.`);
+  }
+
+  const balance = unitBalance(utxo, LOVELACE);
+  const fee = feeForNextCycle(cycles);
+  const parametersResponse = await fetch(
+    "https://cardano-preprod.blockfrost.io/api/v0/epochs/latest/parameters",
+    {
+      headers: { project_id: projectId },
+      cache: "no-store",
+    },
+  );
+  if (!parametersResponse.ok) {
+    throw new Error(
+      `Blockfrost protocol parameters lookup failed with HTTP ${parametersResponse.status}.`,
+    );
+  }
+  const parameters = (await parametersResponse.json()) as {
+    coins_per_utxo_size?: string;
+  };
+  const coinsPerUtxoSize = Number(parameters.coins_per_utxo_size);
+  if (!Number.isFinite(coinsPerUtxoSize) || coinsPerUtxoSize <= 0) {
+    throw new Error("Blockfrost returned invalid coins-per-UTxO size.");
+  }
+  const nextDatum = nextDatumAfterCharge(
+    datum,
+    cycles,
+    nextChargeAt + CYCLE_MS + MAX_TX_WINDOW_MS,
+  );
+  const minimumOutput = datumBalanceAfter(
+    utxo,
+    balance > fee ? balance - fee : BigInt(0),
+    nextDatum,
+    coinsPerUtxoSize,
+  );
+  const minimumContinuingLovelace =
+    minimumOutput > MINIMUM_VAULT_LOVELACE
+      ? minimumOutput
+      : MINIMUM_VAULT_LOVELACE;
+  const due = nextChargeAt <= Date.now();
+  return {
+    id,
+    ownerHash,
+    cycles,
+    tier,
+    balance,
+    nextChargeAt,
+    referenceUnit,
+    userUnit,
+    utxo,
+    status:
+      due && balance - fee >= minimumContinuingLovelace
+        ? "due"
+        : due
+          ? "insufficient"
+          : "active",
+    minimumContinuingLovelace,
+  };
 }
 
 async function buildBase(wallet: BrowserWallet): Promise<{
@@ -476,18 +598,65 @@ type ValiditySlots = {
   endTime: number;
 };
 
-function submissionSlot(error: unknown): number | undefined {
-  const serialized =
-    error instanceof Error
-      ? `${error.message}\n${JSON.stringify(error)}`
-      : JSON.stringify(error);
-  const slots = [...serialized.matchAll(/SlotNo\s+(\d+)/g)].map((match) =>
-    Number(match[1]),
+function safeSlot(value: unknown): number | undefined {
+  if (
+    (typeof value !== "number" && typeof value !== "string") ||
+    !/^\d+$/.test(String(value))
+  ) {
+    return undefined;
+  }
+  const slot = Number(value);
+  return Number.isSafeInteger(slot) ? slot : undefined;
+}
+
+function nestedCurrentSlot(value: unknown, seen: Set<object>): number | undefined {
+  if (!value || typeof value !== "object" || seen.has(value)) return undefined;
+  seen.add(value);
+
+  const record = value as Record<string, unknown>;
+  const directSlot = safeSlot(record.currentSlot);
+  if (directSlot !== undefined) return directSlot;
+
+  for (const nested of Object.values(record)) {
+    const slot = nestedCurrentSlot(nested, seen);
+    if (slot !== undefined) return slot;
+  }
+  return undefined;
+}
+
+export function transactionSubmissionSlot(error: unknown): number | undefined {
+  const objectSlot = nestedCurrentSlot(error, new Set());
+  if (objectSlot !== undefined) return objectSlot;
+
+  let serialized: string;
+  try {
+    serialized =
+      error instanceof Error
+        ? `${error.message}\n${JSON.stringify(error)}`
+        : JSON.stringify(error);
+  } catch {
+    serialized = error instanceof Error ? error.message : String(error);
+  }
+
+  try {
+    let parsed: unknown = JSON.parse(serialized);
+    if (typeof parsed === "string") parsed = JSON.parse(parsed);
+    const parsedSlot = nestedCurrentSlot(parsed, new Set());
+    if (parsedSlot !== undefined) return parsedSlot;
+  } catch {
+    // Fall through to the textual formats used by provider errors.
+  }
+
+  const currentSlotMatch = serialized.match(
+    /(?:["']currentSlot["']|currentSlot)\s*[:=]\s*["']?(\d+)/i,
   );
-  const currentSlot = slots.at(-1);
-  return currentSlot !== undefined && Number.isSafeInteger(currentSlot)
-    ? currentSlot
-    : undefined;
+  const currentSlot = safeSlot(currentSlotMatch?.[1]);
+  if (currentSlot !== undefined) return currentSlot;
+
+  const slots = [...serialized.matchAll(/SlotNo\s+(\d+)/g)].map((match) =>
+    safeSlot(match[1]),
+  );
+  return slots.at(-1);
 }
 
 function validityAroundSlot(slot: number): ValiditySlots {
@@ -512,7 +681,7 @@ async function signAndSubmitWithValidity(
     try {
       return await wallet.submitTx(signed);
     } catch (error) {
-      const currentSlot = submissionSlot(error);
+      const currentSlot = transactionSubmissionSlot(error);
       if (attempt === 1 || currentSlot === undefined) throw error;
       slots = validityAroundSlot(currentSlot);
     }
@@ -542,7 +711,7 @@ export async function initializeProtocol(wallet: BrowserWallet): Promise<string>
     getProvider().fetchLatestBlock(),
     getProvider().fetchProtocolParameters(),
   ]);
-  const slots = await getValiditySlots(latestBlock.slot);
+  const slots = getValiditySlots(latestBlock);
 
   return signAndSubmitWithValidity(async (validity) => {
     const { builder, address, paymentKeyHash, collateral, walletUtxos } =
@@ -617,7 +786,7 @@ export async function subscribe(wallet: BrowserWallet, budgetAda: string): Promi
     getProvider().fetchLatestBlock(),
     getProvider().fetchProtocolParameters(),
   ]);
-  const slots = await getValiditySlots(latestBlock.slot);
+  const slots = getValiditySlots(latestBlock);
 
   return signAndSubmitWithValidity(async (validity) => {
     const { builder, address, paymentKeyHash, collateral, walletUtxos } =
@@ -818,11 +987,12 @@ export async function chargeVaults(wallet: BrowserWallet, vaults: VaultRecord[])
   if (!vaults.length) throw new Error("Select at least one due, funded subscription.");
   const deployment = await getDeployment();
   const latest = await getProvider().fetchLatestBlock();
-  const slots = await getValiditySlots(latest.slot);
-  const lowerTime = slotToBeginUnixTime(slots.start, SLOT_CONFIG_NETWORK.preprod);
+  const slots = getValiditySlots(latest);
   for (const vault of vaults) {
-    if (vault.status !== "due") throw new Error(`Member #${vault.id} is not due and funded.`);
-    if (vault.nextChargeAt > lowerTime) throw new Error(`Member #${vault.id} is not yet due on the selected validity interval.`);
+    const fee = feeForNextCycle(vault.cycles);
+    if (vault.balance - fee < vault.minimumContinuingLovelace) {
+      throw new Error(`Member #${vault.id} does not have enough balance to continue.`);
+    }
   }
 
   const totalFee = vaults.reduce((sum, vault) => sum + feeForNextCycle(vault.cycles), BigInt(0));

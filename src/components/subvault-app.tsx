@@ -47,6 +47,8 @@ type IconName =
   | "sun"
   | "moon";
 
+const VAULTS_PER_PAGE = 10;
+
 function Icon({
   name,
   size = 18,
@@ -164,6 +166,7 @@ export default function SubvaultApp() {
   const [protocolLoadError, setProtocolLoadError] = useState("");
   const [filter, setFilter] = useState<"all" | "due" | "insufficient">("all");
   const [search, setSearch] = useState("");
+  const [vaultPage, setVaultPage] = useState(1);
   const [vaults, setVaults] = useState<VaultRecord[]>([]);
   const [memberVaults, setMemberVaults] = useState<VaultRecord[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState<number | null>(null);
@@ -278,6 +281,19 @@ export default function SubvaultApp() {
       return matchesFilter && matchesSearch;
     }),
     [filter, search, vaults],
+  );
+  const vaultPageCount = Math.max(1, Math.ceil(visibleVaults.length / VAULTS_PER_PAGE));
+  const currentVaultPage = Math.min(vaultPage, vaultPageCount);
+  const visibleVaultPage = useMemo(() => {
+    const start = (currentVaultPage - 1) * VAULTS_PER_PAGE;
+    return visibleVaults.slice(start, start + VAULTS_PER_PAGE);
+  }, [currentVaultPage, visibleVaults]);
+  const visibleVaultStart = visibleVaults.length === 0
+    ? 0
+    : (currentVaultPage - 1) * VAULTS_PER_PAGE + 1;
+  const visibleVaultEnd = Math.min(
+    currentVaultPage * VAULTS_PER_PAGE,
+    visibleVaults.length,
   );
   const eligibleVaults = vaults.filter((vault) => vault.status === "due");
   const eligibleCount = eligibleVaults.length;
@@ -570,12 +586,12 @@ export default function SubvaultApp() {
               </div>
               {!isProvider && <div className="demo-banner"><span className="demo-banner-icon"><Icon name="shield" size={17} /></span><span><b>Provider actions locked</b><span>Connect the provider wallet configured for this contract to initialize or collect.</span></span></div>}
               <section className="section-card provider-card">
-                <div className="section-head provider-section-head"><div><h2>Subscription vaults <span className="table-count">{vaults.length}</span></h2><p>Each charge processes exactly one cycle, even if overdue.</p></div><div className="table-tools"><label className="search-box"><span>⌕</span><input aria-label="Search members" placeholder="Search members" value={search} onChange={(event) => setSearch(event.target.value)} />{search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="close" size={13} /></button>}</label><button className={`filter-button ${filter !== "all" ? "filter-active" : ""}`} onClick={() => setFilter(filter === "all" ? "due" : filter === "due" ? "insufficient" : "all")}><Icon name="activity" size={15} />{filter === "all" ? "All status" : filter === "due" ? "Due only" : "Needs funds"}<span className="filter-chevron">⌄</span></button></div></div>
+                <div className="section-head provider-section-head"><div><h2>Subscription vaults <span className="table-count">{vaults.length}</span></h2><p>Each charge processes exactly one cycle, even if overdue.</p></div><div className="table-tools"><label className="search-box"><span>⌕</span><input aria-label="Search members" placeholder="Search members" value={search} onChange={(event) => { setSearch(event.target.value); setVaultPage(1); }} />{search && <button type="button" aria-label="Clear search" onClick={() => { setSearch(""); setVaultPage(1); }}><Icon name="close" size={13} /></button>}</label><button className={`filter-button ${filter !== "all" ? "filter-active" : ""}`} onClick={() => { setFilter(filter === "all" ? "due" : filter === "due" ? "insufficient" : "all"); setVaultPage(1); }}><Icon name="activity" size={15} />{filter === "all" ? "All status" : filter === "due" ? "Due only" : "Needs funds"}<span className="filter-chevron">⌄</span></button></div></div>
                 <div className="vault-table-wrap"><table className="vault-table"><thead><tr><th>MEMBER</th><th>TIER</th><th>PAID CYCLES</th><th>VAULT BALANCE</th><th>STATUS</th><th>NEXT CHARGE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
-                  {visibleVaults.map((vault) => <tr key={vault.id}><td><span className="member-id"><span className="table-avatar">{String(vault.id).padStart(2, "0")}</span><span><b>Member #{vault.id}</b><small>{vault.ownerHash}</small></span></span></td><td><span className={`tier-label ${vault.tier.toLowerCase()}`}><span />{vault.tier}</span></td><td>{String(vault.cycles).padStart(2, "0")} <span className="muted-cell">cycles</span></td><td><b className="balance-cell">{formatAda(vault.balance)} ₳</b><small className="min-utxo-note">Min. continuing output {formatAda(vault.minimumContinuingLovelace)} ₳</small></td><td><span className={`status-label ${vault.status}`}>{vault.status === "active" ? <><span className="status-dot" />Active</> : vault.status === "due" ? <><span className="status-dot" />Due · funded</> : <><span className="status-dot" />Due · low balance</>}</span></td><td className={vault.status === "active" ? "next-time" : "late-time"}>{vault.status === "active" ? (now === null ? "--:--" : `in ${formatCountdown(vault.nextChargeAt, now)}`) : "Due"}</td><td><button className="row-action" disabled={busy || !isProvider || vault.status !== "due"} onClick={() => collectVault(vault)}>{vault.status === "due" ? "Collect" : <Icon name="more" size={16} />}</button></td></tr>)}
+                  {visibleVaultPage.map((vault) => <tr key={vault.id}><td><span className="member-id"><span className="table-avatar">{String(vault.id).padStart(2, "0")}</span><span><b>Member #{vault.id}</b><small>{vault.ownerHash}</small></span></span></td><td><span className={`tier-label ${vault.tier.toLowerCase()}`}><span />{vault.tier}</span></td><td>{String(vault.cycles).padStart(2, "0")} <span className="muted-cell">cycles</span></td><td><b className="balance-cell">{formatAda(vault.balance)} ₳</b><small className="min-utxo-note">Min. continuing output {formatAda(vault.minimumContinuingLovelace)} ₳</small></td><td><span className={`status-label ${vault.status}`}>{vault.status === "active" ? <><span className="status-dot" />Active</> : vault.status === "due" ? <><span className="status-dot" />Due · funded</> : <><span className="status-dot" />Due · low balance</>}</span></td><td className={vault.status === "active" ? "next-time" : "late-time"}>{vault.status === "active" ? (now === null ? "--:--" : `in ${formatCountdown(vault.nextChargeAt, now)}`) : "Due"}</td><td><button className="row-action" disabled={busy || !isProvider || vault.status !== "due"} onClick={() => collectVault(vault)}>{vault.status === "due" ? "Collect" : <Icon name="more" size={16} />}</button></td></tr>)}
                   {visibleVaults.length === 0 && <tr><td className="empty-row" colSpan={7}>No on-chain subscriptions match this filter.</td></tr>}
                 </tbody></table></div>
-                <div className="table-footer"><span>Showing <b>{visibleVaults.length}</b> of {vaults.length} subscriptions</span><span>Minimum uses Preprod protocol parameters and 2 ADA contract floor <Icon name="help" size={14} /></span></div>
+                <div className="table-footer"><span>Showing <b>{visibleVaultStart}-{visibleVaultEnd}</b> of {visibleVaults.length} subscriptions</span><nav className="pagination" aria-label="Subscription pages"><button type="button" disabled={currentVaultPage === 1} onClick={() => setVaultPage((page) => Math.max(1, page - 1))}>Previous</button><span aria-current="page">Page {currentVaultPage} of {vaultPageCount}</span><button type="button" disabled={currentVaultPage === vaultPageCount} onClick={() => setVaultPage((page) => Math.min(vaultPageCount, page + 1))}>Next</button></nav><span>Minimum uses Preprod protocol parameters and 2 ADA contract floor <Icon name="help" size={14} /></span></div>
               </section>
               <div className="footnote"><Icon name="shield" size={14} /> Collection is enabled only for due vaults with enough ADA to preserve the minimum continuing output. Fees exclude transaction costs.</div>
               </>}

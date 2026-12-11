@@ -1751,6 +1751,39 @@ input:focus-visible {
   color: #9ca69e;
 }
 
+.pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pagination button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid #dce6df;
+  border-radius: 5px;
+  background: #fff;
+  color: #4f6557;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 550;
+}
+
+.pagination button:hover:not(:disabled) {
+  border-color: #b7d1bf;
+  background: #eef7ef;
+}
+
+.pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.pagination span {
+  min-width: 72px;
+  text-align: center;
+}
+
 .modal-backdrop {
   position: fixed;
   z-index: 20;
@@ -2088,6 +2121,7 @@ html[data-theme="dark"] .topbar-settings,
 html[data-theme="dark"] .button-quiet,
 html[data-theme="dark"] .search-box,
 html[data-theme="dark"] .filter-button,
+html[data-theme="dark"] .pagination button,
 html[data-theme="dark"] .input-wrap,
 html[data-theme="dark"] .settings-list,
 html[data-theme="dark"] .fee-summary,
@@ -2101,6 +2135,7 @@ html[data-theme="dark"] .theme-switch {
 html[data-theme="dark"] .wallet-button:hover,
 html[data-theme="dark"] .button-quiet:hover,
 html[data-theme="dark"] .filter-button:hover,
+html[data-theme="dark"] .pagination button:hover:not(:disabled),
 html[data-theme="dark"] .icon-button:hover,
 html[data-theme="dark"] .dialog-close:hover,
 html[data-theme="dark"] .wallet-menu button:hover,
@@ -2570,6 +2605,11 @@ html[data-theme="dark"] .modal-backdrop {
     align-items: flex-start;
     flex-direction: column;
     gap: 7px;
+  }
+
+  .pagination {
+    align-self: stretch;
+    justify-content: space-between;
   }
 
   .activity-date {

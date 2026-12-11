@@ -1,6 +1,6 @@
 {
   "network": "preprod",
-  "updatedAt": "2026-12-11T12:03:19.152Z",
+  "updatedAt": "2026-12-11T14:47:12.198Z",
   "transactions": {
     "initializeRegistry": {
       "txHash": null,
@@ -14,14 +14,14 @@
       "note": "Seed one-shot"
     },
     "subscribe": {
-      "txHash": "0a9af953ca7cea0b329fef0022244459ecf6b15876b8b9610b6361067a4dc946",
-      "feeLovelace": "651549",
+      "txHash": "6e1726f7051fc47672eab5f1d8ed13ad4fd9b85930cb09515caa4e8b7e45a8ed",
+      "feeLovelace": "660816",
       "exUnits": {
-        "memory": "1707160",
-        "cpu": "609548372"
+        "memory": "1770226",
+        "cpu": "644886851"
       },
-      "confirmedAt": "2026-12-11T12:03:19.148Z",
-      "explorerUrl": "https://preprod.cexplorer.io/tx/0a9af953ca7cea0b329fef0022244459ecf6b15876b8b9610b6361067a4dc946",
+      "confirmedAt": "2026-12-11T14:47:12.160Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/6e1726f7051fc47672eab5f1d8ed13ad4fd9b85930cb09515caa4e8b7e45a8ed",
       "note": "Đúng 10 ADA kỳ 1"
     },
     "topUp": {
@@ -47,25 +47,25 @@
       "note": "Burn cặp 100/222"
     },
     "chargeOnTime": {
-      "txHash": null,
-      "feeLovelace": null,
+      "txHash": "bc9f7c4b2bbde75510231015acf44309fc7ddde9977da5100b66f08f19adfaba",
+      "feeLovelace": "585708",
       "exUnits": {
-        "memory": null,
-        "cpu": null
+        "memory": "1110694",
+        "cpu": "418406344"
       },
-      "confirmedAt": null,
-      "explorerUrl": null,
+      "confirmedAt": "2026-12-11T14:42:59.064Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/bc9f7c4b2bbde75510231015acf44309fc7ddde9977da5100b66f08f19adfaba",
       "note": "Có ít nhất một lần chạm tier giảm giá"
     },
     "collectSingle": {
-      "txHash": null,
-      "feeLovelace": null,
+      "txHash": "044b46a2b327c354e2dc9420ba96046fa21d2a6ac389ba4c5727a7b8ee14e6b0",
+      "feeLovelace": "581819",
       "exUnits": {
-        "memory": null,
-        "cpu": null
+        "memory": "1071224",
+        "cpu": "395452521"
       },
-      "confirmedAt": null,
-      "explorerUrl": null,
+      "confirmedAt": "2026-12-11T13:30:06.770Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/044b46a2b327c354e2dc9420ba96046fa21d2a6ac389ba4c5727a7b8ee14e6b0",
       "note": "Subscribe rồi collect đúng 1 vault"
     },
     "chargeLate": {

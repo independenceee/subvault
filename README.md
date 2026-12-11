@@ -484,7 +484,25 @@ BLOCKFROST_PREPROD_PROJECT_ID="preprod..."
 Không đặt `APP_MNEMONIC` trong môi trường production nếu không cần chạy
 integration test.
 
-### 3. Build và chạy
+### 3. Deploy tự động bằng GitHub Actions
+
+Workflow [deploy-vercel.yml](./.github/workflows/deploy-vercel.yml) chạy lint,
+test và deploy production mỗi khi có commit được push lên nhánh `main`. Có thể
+chạy thủ công từ tab **Actions** bằng **Run workflow**.
+
+Trên GitHub, mở **Settings > Secrets and variables > Actions** và tạo các
+repository secrets sau:
+
+| Secret | Giá trị |
+| --- | --- |
+| `VERCEL_TOKEN` | Token từ Vercel Account Settings |
+| `VERCEL_ORG_ID` | Team ID hoặc User ID của project Vercel |
+| `VERCEL_PROJECT_ID` | Project ID của project Vercel |
+
+Các biến runtime của ứng dụng phải được cấu hình trong Vercel Project
+Environment (Production), không cần thêm chúng vào GitHub Actions secrets.
+
+### 4. Build và chạy
 
 ```bash
 bun install --frozen-lockfile
@@ -493,7 +511,7 @@ bun run build
 bun run start
 ```
 
-### 4. Khởi tạo on-chain
+### 5. Khởi tạo on-chain
 
 Sau khi deploy:
 
