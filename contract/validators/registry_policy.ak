@@ -1,9 +1,16 @@
+// Import dictionary để đọc danh sách token mint.
 use aiken/collection/dict
+// Import danh sách để lọc và kiểm tra output/input.
 use aiken/collection/list
+// Import khóa xác minh của provider.
 use aiken/crypto.{VerificationKeyHash}
+// Import các hàm đọc asset và flatten value.
 use cardano/assets.{PolicyId, flatten, lovelace_of, quantity_of, tokens}
+// Import datum inline và transaction.
 use cardano/transaction.{InlineDatum, Transaction}
+// Import quy tắc tạo datum registry.
 use subvault/rules
+// Import datum và redeemer registry.
 use subvault/types.{CIP68, RegistryMintRedeemer, MintRegistry}
 
 // Định nghĩa validator registry nhận tên asset từ lúc biên dịch.

@@ -1,0 +1,83 @@
+{
+  "network": "preprod",
+  "updatedAt": "2026-12-11T10:57:24.888Z",
+  "transactions": {
+    "initializeRegistry": {
+      "txHash": null,
+      "feeLovelace": null,
+      "exUnits": {
+        "memory": null,
+        "cpu": null
+      },
+      "confirmedAt": null,
+      "explorerUrl": null,
+      "note": "Seed one-shot"
+    },
+    "subscribe": {
+      "txHash": "0cca8cf0eecec37202edce327f460edcbcc790aef662a3640ccf774a24c4f811",
+      "feeLovelace": "651549",
+      "exUnits": {
+        "memory": "1707160",
+        "cpu": "609548372"
+      },
+      "confirmedAt": "2026-12-11T10:57:24.881Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/0cca8cf0eecec37202edce327f460edcbcc790aef662a3640ccf774a24c4f811",
+      "note": "Đúng 10 ADA kỳ 1"
+    },
+    "topUp": {
+      "txHash": "f7a8e864ea3915e25a5c0a7160769f6c032dee6edd446a994dc736f265499529",
+      "feeLovelace": "515500",
+      "exUnits": {
+        "memory": "363400",
+        "cpu": "120192413"
+      },
+      "confirmedAt": "2026-12-11T10:32:37.606Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/f7a8e864ea3915e25a5c0a7160769f6c032dee6edd446a994dc736f265499529",
+      "note": "Không đổi datum"
+    },
+    "cancel": {
+      "txHash": "714dfe3639d11574b29b2eef65713ee7994dc75463bb81c77673318a9fd8ea47",
+      "feeLovelace": "522366",
+      "exUnits": {
+        "memory": "507736",
+        "cpu": "153618201"
+      },
+      "confirmedAt": "2026-12-11T10:35:05.204Z",
+      "explorerUrl": "https://preprod.cexplorer.io/tx/714dfe3639d11574b29b2eef65713ee7994dc75463bb81c77673318a9fd8ea47",
+      "note": "Burn cặp 100/222"
+    },
+    "chargeOnTime": {
+      "txHash": null,
+      "feeLovelace": null,
+      "exUnits": {
+        "memory": null,
+        "cpu": null
+      },
+      "confirmedAt": null,
+      "explorerUrl": null,
+      "note": "Có ít nhất một lần chạm tier giảm giá"
+    },
+    "chargeLate": {
+      "txHash": null,
+      "feeLovelace": null,
+      "exUnits": {
+        "memory": null,
+        "cpu": null
+      },
+      "confirmedAt": null,
+      "explorerUrl": null,
+      "note": "Chỉ thu 1 kỳ"
+    },
+    "batchCollect": {
+      "txHash": null,
+      "feeLovelace": null,
+      "exUnits": {
+        "memory": null,
+        "cpu": null
+      },
+      "confirmedAt": null,
+      "explorerUrl": null,
+      "note": "Chính xác 3 vault"
+    }
+  }
+}

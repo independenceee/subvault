@@ -1,23 +1,260 @@
 import { beforeAll, describe, expect, test } from "@jest/globals";
-import { MeshWallet, type BrowserWallet } from "@meshsdk/core";
-import { SubvaultTxBuilder } from "../txbuilders/subvault.txbuilder";
-import { getProvider } from "../lib/cardano/config";
-import type { VaultRecord } from "../lib/cardano/subscriptions";
+import {
+  deserializeAddress,
+  MeshWallet,
+  serializeAddressObj,
+  type BrowserWallet,
+} from "@meshsdk/core";
 import { APP_NETWORK } from "@/constants/enviroments";
+import { getDeployment, getProvider } from "../lib/cardano/config";
+import {
+  feeForNextCycle,
+  type VaultRecord,
+} from "../lib/cardano/subscriptions";
+import { SubvaultTxBuilder } from "../txbuilders/subvault.txbuilder";
+import {
+  recordEvidence,
+  type EvidenceKey,
+} from "../../scripts/preprod-evidence";
 
 let meshWallet: MeshWallet;
 const runCardanoIntegrationTests =
   process.env.RUN_CARDANO_INTEGRATION_TESTS === "true";
+const BATCH_SIZE = 3;
+const BATCH_SUBSCRIPTION_BUDGET_ADA = "24";
+const DUE_POLL_INTERVAL_MS = 30_000;
+const LATE_CHARGE_DELAY_MS = 11 * 60_000;
+const UTXO_SYNC_TIMEOUT_MS = 120_000;
 
-async function confirmTransaction(txHash: string): Promise<string> {
+type RedeemerResponse = {
+  purpose?: string;
+  unit_mem?: string;
+  unit_steps?: string;
+};
+
+async function fetchTransactionMetrics(txHash: string): Promise<{
+  feeLovelace: string;
+  exUnits: { memory: string; cpu: string };
+}> {
+  const projectId =
+    process.env.BLOCKFROST_PREPROD_PROJECT_ID?.trim() ||
+    process.env.BLOCKFROST_API_KEY?.trim();
+  if (!projectId) {
+    throw new Error("BLOCKFROST_PREPROD_PROJECT_ID is required to record transaction metrics.");
+  }
+
+  const transaction = await getProvider().fetchTxInfo(txHash);
+  const response = await fetch(
+    `https://cardano-preprod.blockfrost.io/api/v0/txs/${txHash}/redeemers`,
+    {
+      headers: { project_id: projectId },
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Blockfrost redeemer lookup failed with HTTP ${response.status}.`);
+  }
+
+  const payload: unknown = await response.json();
+  if (!Array.isArray(payload) || payload.length === 0) {
+    throw new Error(`Blockfrost returned no script execution units for ${txHash}.`);
+  }
+
+  const totals = (payload as RedeemerResponse[]).reduce(
+    (sum, redeemer) => {
+      if (
+        !/^\d+$/.test(redeemer.unit_mem ?? "") ||
+        !/^\d+$/.test(redeemer.unit_steps ?? "")
+      ) {
+        throw new Error(`Blockfrost returned invalid execution units for ${txHash}.`);
+      }
+      return {
+        memory: sum.memory + BigInt(redeemer.unit_mem ?? "0"),
+        cpu: sum.cpu + BigInt(redeemer.unit_steps ?? "0"),
+      };
+    },
+    { memory: BigInt(0), cpu: BigInt(0) },
+  );
+
+  return {
+    feeLovelace: transaction.fees,
+    exUnits: {
+      memory: totals.memory.toString(),
+      cpu: totals.cpu.toString(),
+    },
+  };
+}
+
+async function confirmAndRecord(
+  key: EvidenceKey,
+  txHash: string,
+): Promise<string> {
   if (!/^[0-9a-fA-F]{64}$/.test(txHash)) {
     throw new Error(`Transaction builder returned an invalid transaction hash: ${txHash}`);
   }
+
   await new Promise<void>((resolve) => {
     getProvider().onTxConfirmed(txHash, resolve, 600);
   });
-
+  const metrics = await fetchTransactionMetrics(txHash);
+  const explorerUrl = `https://${APP_NETWORK}.cexplorer.io/tx/${txHash}`;
+  await recordEvidence(key, {
+    txHash,
+    ...metrics,
+    confirmedAt: new Date().toISOString(),
+    explorerUrl,
+  });
+  console.log(explorerUrl);
   return txHash;
+}
+
+async function waitForVault(
+  builder: SubvaultTxBuilder,
+  memberId: number,
+  predicate: (vault: VaultRecord) => boolean,
+): Promise<VaultRecord> {
+  while (true) {
+    const vault = (await builder.getVaults()).vaults.find(
+      (item) => item.id === memberId,
+    );
+    if (vault && predicate(vault)) return vault;
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, DUE_POLL_INTERVAL_MS),
+    );
+  }
+}
+
+async function createOwnedVault(
+  builder: SubvaultTxBuilder,
+  budgetAda = "24",
+): Promise<VaultRecord> {
+  const before = await builder.getWalletVaults();
+  const beforeIds = new Set(before.map((vault) => vault.id));
+  const previousRegistryRef = await fetchRegistryRef();
+  const txHash = await builder.subscribe(budgetAda);
+  await confirmAndRecord("subscribe", txHash);
+  await waitForRegistryUpdate(previousRegistryRef);
+
+  while (true) {
+    const vault = (await builder.getWalletVaults()).find(
+      (item) => !beforeIds.has(item.id),
+    );
+    if (vault) return vault;
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, DUE_POLL_INTERVAL_MS),
+    );
+  }
+}
+
+async function fetchRegistryRef(): Promise<string> {
+  const deployment = await getDeployment();
+  const registry = (
+    await getProvider().fetchAddressUTxOs(deployment.scriptAddress)
+  ).find((utxo) =>
+    utxo.output.amount.some(
+      (asset) =>
+        asset.unit === deployment.registryUnit &&
+        BigInt(asset.quantity) === BigInt(1),
+    ),
+  );
+  if (!registry) throw new Error("The registry UTxO is unavailable.");
+  return `${registry.input.txHash}#${registry.input.outputIndex}`;
+}
+
+async function waitForRegistryUpdate(previousRef: string): Promise<void> {
+  const deadline = Date.now() + UTXO_SYNC_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if ((await fetchRegistryRef()) !== previousRef) return;
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, DUE_POLL_INTERVAL_MS),
+    );
+  }
+  throw new Error("The registry UTxO did not update in the provider.");
+}
+
+async function waitForDueVaultBatch(
+  builder: SubvaultTxBuilder,
+): Promise<VaultRecord[]> {
+  while (true) {
+    const vaults = (await builder.getVaults()).vaults;
+    const dueVaults = vaults.filter((vault) => vault.status === "due");
+    if (dueVaults.length >= BATCH_SIZE) {
+      return dueVaults.slice(0, BATCH_SIZE);
+    }
+
+    const fundedActiveVaults = vaults.filter(
+      (vault) =>
+        vault.status === "active" &&
+        vault.balance - feeForNextCycle(vault.cycles) >=
+          vault.minimumContinuingLovelace,
+    );
+    const subscriptionsToCreate =
+      BATCH_SIZE - dueVaults.length - fundedActiveVaults.length;
+
+    if (subscriptionsToCreate > 0) {
+      for (let index = 0; index < subscriptionsToCreate; index += 1) {
+        await createOwnedVault(builder, BATCH_SUBSCRIPTION_BUDGET_ADA);
+      }
+      continue;
+    }
+
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, DUE_POLL_INTERVAL_MS),
+    );
+  }
+}
+
+function createBuilder(): SubvaultTxBuilder {
+  return new SubvaultTxBuilder({
+    wallet: meshWallet as unknown as BrowserWallet,
+  });
+}
+
+async function createCollectionBuilder(): Promise<SubvaultTxBuilder> {
+  const providerAddress = process.env.APP_WALLET_ADDRESS?.trim();
+  if (!providerAddress) {
+    throw new Error("APP_WALLET_ADDRESS is required for collection.");
+  }
+  const paymentKeyHash = deserializeAddress(providerAddress).pubKeyHash;
+  if (!paymentKeyHash) {
+    throw new Error("APP_WALLET_ADDRESS must have a public-key payment credential.");
+  }
+  const enterpriseAddress = serializeAddressObj(
+    {
+      constructor: 0,
+      fields: [
+        { constructor: 0, fields: [{ bytes: paymentKeyHash }] },
+        { constructor: 1, fields: [] },
+      ],
+    },
+    0,
+  );
+  const baseAddress = await meshWallet.getChangeAddress();
+  const collectionWallet = {
+    getNetworkId: meshWallet.getNetworkId.bind(meshWallet),
+    getChangeAddress: async () => enterpriseAddress,
+    getUsedAddresses: async () => [baseAddress, enterpriseAddress],
+    getUnusedAddresses: async () => [],
+    getUtxos: meshWallet.getUtxos.bind(meshWallet),
+    getCollateral: meshWallet.getCollateral.bind(meshWallet),
+    getBalance: meshWallet.getBalance.bind(meshWallet),
+    signTx: meshWallet.signTx.bind(meshWallet),
+    submitTx: meshWallet.submitTx.bind(meshWallet),
+  } as unknown as BrowserWallet;
+  const builder = new SubvaultTxBuilder({ wallet: collectionWallet });
+  await builder.initialize();
+  return builder;
+}
+
+async function createInitializedBuilder(): Promise<SubvaultTxBuilder> {
+  const builder = createBuilder();
+  await builder.initialize();
+  const state = await builder.getVaults();
+  if (!state.initialized) {
+    const txHash = await builder.initializeRegistry();
+    await confirmAndRecord("initializeRegistry", txHash);
+  }
+  return builder;
 }
 
 (runCardanoIntegrationTests ? describe : describe.skip)("Subvault Cardano integration", () => {
@@ -41,25 +278,17 @@ async function confirmTransaction(txHash: string): Promise<string> {
     });
     await meshWallet.init();
   });
+
   test(
     "initializes the Subvault registry",
     async () => {
-      const state = await new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      }).getVaults();
+      const builder = await createInitializedBuilder();
+      const state = await builder.getVaults();
       if (state.initialized) {
         console.log("Registry is already initialized; skipping redundant initialization.");
         return;
       }
-      const builder = new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      });
-      await builder.initialize();
-
-      const txHash = await builder.initializeRegistry();
-      await confirmTransaction(txHash);
-      console.log("https://" + APP_NETWORK + ".cexplorer.io/tx/" + txHash);
-      expect(txHash).toMatch(/^[0-9a-f]{64}$/);
+      throw new Error("The registry initialization did not persist.");
     },
     600_000,
   );
@@ -67,14 +296,9 @@ async function confirmTransaction(txHash: string): Promise<string> {
   test(
     "subscribes to a vault",
     async () => {
-      const builder = new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      });
-      await builder.initialize();
-
+      const builder = await createInitializedBuilder();
       const txHash = await builder.subscribe("12");
-      await confirmTransaction(txHash);
-      console.log("https://" + APP_NETWORK + ".cexplorer.io/tx/" + txHash);
+      await confirmAndRecord("subscribe", txHash);
       expect(txHash).toMatch(/^[0-9a-f]{64}$/);
     },
     600_000,
@@ -83,19 +307,13 @@ async function confirmTransaction(txHash: string): Promise<string> {
   test(
     "tops up a vault owned by the test wallet",
     async () => {
-      const builder = new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      });
-      await builder.initialize();
-
-      const vault = (await builder.getWalletVaults()).find(
-        (item: VaultRecord) => item.ownerHash,
-      );
-      if (!vault) throw new Error("No vault owned by the test wallet is available.");
+      const builder = await createInitializedBuilder();
+      const vault =
+        (await builder.getWalletVaults()).at(0) ??
+        (await createOwnedVault(builder));
 
       const txHash = await builder.topUp(vault, "1");
-      await confirmTransaction(txHash);
-      console.log("https://" + APP_NETWORK + ".cexplorer.io/tx/" + txHash);
+      await confirmAndRecord("topUp", txHash);
       expect(txHash).toMatch(/^[0-9a-f]{64}$/);
     },
     600_000,
@@ -104,41 +322,98 @@ async function confirmTransaction(txHash: string): Promise<string> {
   test(
     "cancels a vault owned by the test wallet",
     async () => {
-      const builder = new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      });
-      await builder.initialize();
-
-      const vault = (await builder.getWalletVaults()).at(0);
-      if (!vault) throw new Error("No vault owned by the test wallet is available.");
+      const builder = await createInitializedBuilder();
+      const vault =
+        (await builder.getWalletVaults()).at(0) ??
+        (await createOwnedVault(builder));
 
       const txHash = await builder.cancel(vault);
-      await confirmTransaction(txHash);
-      console.log("https://" + APP_NETWORK + ".cexplorer.io/tx/" + txHash);
+      await confirmAndRecord("cancel", txHash);
       expect(txHash).toMatch(/^[0-9a-f]{64}$/);
     },
     600_000,
   );
 
   test(
-    "charges due vaults",
+    "charges one vault on time at a discounted tier",
     async () => {
-      const builder = new SubvaultTxBuilder({
-        wallet: meshWallet as unknown as BrowserWallet,
-      });
-      await builder.initialize();
+      const builder = await createInitializedBuilder();
+      const vault = await createOwnedVault(builder);
+      const firstDue = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.status === "due",
+      );
+      await confirmTransaction(await builder.charge([firstDue]));
 
-      const vaults = (await builder.getVaults()).vaults;
-      const dueVaults = vaults.filter((vault) => vault.status === "due");
-      if (!dueVaults.length) {
-        throw new Error("No due or insufficient Subvault is available to charge.");
-      }
+      const secondDue = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.status === "due",
+      );
+      const txHash = await builder.charge([secondDue]);
+      await confirmAndRecord("chargeOnTime", txHash);
 
-      const txHash = await builder.charge(dueVaults);
-      await confirmTransaction(txHash);
-      console.log("https://" + APP_NETWORK + ".cexplorer.io/tx/" + txHash);
+      expect(secondDue.cycles).toBe(2);
+      expect(feeForNextCycle(secondDue.cycles)).toBe(BigInt(9_000_000));
       expect(txHash).toMatch(/^[0-9a-f]{64}$/);
     },
-    600_000,
+    1_800_000,
+  );
+
+  test(
+    "charges one overdue vault exactly once",
+    async () => {
+      const builder = await createInitializedBuilder();
+      const vault = await createOwnedVault(builder);
+      await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.status === "due",
+      );
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, LATE_CHARGE_DELAY_MS),
+      );
+      const overdue = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.status === "due",
+      );
+
+      const txHash = await builder.charge([overdue]);
+      await confirmAndRecord("chargeLate", txHash);
+      const charged = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.cycles === overdue.cycles + 1,
+      );
+
+      expect(overdue.nextChargeAt).toBeLessThan(Date.now() - 10 * 60_000);
+      expect(charged.cycles).toBe(overdue.cycles + 1);
+      expect(txHash).toMatch(/^[0-9a-f]{64}$/);
+    },
+    1_800_000,
+  );
+
+  test(
+    "charges exactly three due vaults in one batch",
+    async () => {
+      const builder = await createInitializedBuilder();
+      const batch = await waitForDueVaultBatch(builder);
+      const collectionBuilder = await createCollectionBuilder();
+      const txHash = await collectionBuilder.charge(batch);
+      await confirmAndRecord("batchCollect", txHash);
+
+      expect(batch).toHaveLength(BATCH_SIZE);
+      expect(new Set(batch.map((vault) => vault.id)).size).toBe(BATCH_SIZE);
+      expect(txHash).toMatch(/^[0-9a-f]{64}$/);
+    },
+    1_800_000,
   );
 });
+
+async function confirmTransaction(txHash: string): Promise<void> {
+  await new Promise<void>((resolve) => {
+    getProvider().onTxConfirmed(txHash, resolve, 600);
+  });
+}

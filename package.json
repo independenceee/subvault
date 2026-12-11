@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint src scripts",
     "test": "jest",
+    "test:preprod": "jest src/tests/mesh.test.ts --runInBand",
+    "test:preprod:case": "jest src/tests/mesh.test.ts --runInBand --testNamePattern",
+    "test-results:report": "bun run scripts/generate-preprod-evidence.ts",
     "contracts:check": "cd contract && aiken check",
     "contracts:build": "cd contract && aiken build && cd .. && bun run scripts/sync-blueprint.ts"
   },
