@@ -403,6 +403,7 @@ bun run test:preprod:case "subscribes to a vault"
 bun run test:preprod:case "tops up a vault"
 bun run test:preprod:case "cancels a vault"
 bun run test:preprod:case "charges one vault on time"
+bun run test:preprod:case "collects one newly subscribed vault"
 bun run test:preprod:case "charges one overdue vault"
 bun run test:preprod:case "charges exactly three due vaults"
 ```

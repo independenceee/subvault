@@ -2,6 +2,7 @@ import {
   BrowserWallet,
   deserializeAddress,
   deserializeDatum,
+  serializeAddressObj,
   serializeData,
   SLOT_CONFIG_NETWORK,
   slotToBeginUnixTime,
@@ -419,9 +420,25 @@ export async function findDistinctChangeAddress(
   );
   if (distinct) return distinct;
 
-  throw new Error(
-    "The provider wallet must expose a second address for transaction change. The provider address cannot also receive change because the on-chain collector checks the exact fee amount.",
-  );
+  const paymentKeyHash = deserializeAddress(forbiddenAddress).pubKeyHash;
+  if (!paymentKeyHash) {
+    throw new Error("The provider address must have a public-key payment credential.");
+  }
+  const addressData = {
+    constructor: 0,
+    fields: [
+      { constructor: 0, fields: [{ bytes: paymentKeyHash }] },
+      { constructor: 1, fields: [] },
+    ],
+  } as unknown as Parameters<typeof serializeAddressObj>[0];
+  // MeshJS 2.x runtime accepts this shape although its exported type adds an extra credential layer.
+  const alternateAddress = serializeAddressObj(addressData, 0);
+  if (alternateAddress.toLowerCase() === forbiddenAddress.toLowerCase()) {
+    throw new Error(
+      "The provider wallet must expose a second address for transaction change. The provider address cannot also receive change because the on-chain collector checks the exact fee amount.",
+    );
+  }
+  return alternateAddress;
 }
 
 function addVaultInput(builder: MeshTxBuilder, deployment: Deployment, vault: VaultRecord, redeemer: object): void {
@@ -811,11 +828,11 @@ export async function chargeVaults(wallet: BrowserWallet, vaults: VaultRecord[])
   const totalFee = vaults.reduce((sum, vault) => sum + feeForNextCycle(vault.cycles), BigInt(0));
 
   return signAndSubmitWithValidity(async (validity) => {
-    const { builder, address, paymentKeyHash, collateral, walletUtxos } =
-      await buildBase(wallet);
+    const { builder, address, collateral, walletUtxos } = await buildBase(wallet);
     const changeAddress = await findDistinctChangeAddress(
       wallet,
       deployment.providerAddress,
+      walletUtxos,
     );
     for (const vault of vaults) {
       const datum = utxoDatum(vault.utxo);

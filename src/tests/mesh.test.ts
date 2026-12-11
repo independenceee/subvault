@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, test } from "@jest/globals";
 import {
   deserializeAddress,
   MeshWallet,
-  serializeAddressObj,
   type BrowserWallet,
 } from "@meshsdk/core";
 import { APP_NETWORK } from "@/constants/enviroments";
@@ -25,6 +24,10 @@ const BATCH_SUBSCRIPTION_BUDGET_ADA = "24";
 const DUE_POLL_INTERVAL_MS = 30_000;
 const LATE_CHARGE_DELAY_MS = 11 * 60_000;
 const UTXO_SYNC_TIMEOUT_MS = 120_000;
+
+if (typeof globalThis.XMLHttpRequest === "undefined") {
+  globalThis.XMLHttpRequest = class XMLHttpRequest {};
+}
 
 type RedeemerResponse = {
   purpose?: string;
@@ -113,11 +116,20 @@ async function waitForVault(
   memberId: number,
   predicate: (vault: VaultRecord) => boolean,
 ): Promise<VaultRecord> {
+  const deadline = Date.now() + UTXO_SYNC_TIMEOUT_MS;
   while (true) {
-    const vault = (await builder.getVaults()).vaults.find(
-      (item) => item.id === memberId,
-    );
-    if (vault && predicate(vault)) return vault;
+    try {
+      const vault = (await builder.getVaults()).vaults.find(
+        (item) => item.id === memberId,
+      );
+      if (vault && predicate(vault)) return vault;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      console.warn("Vault polling failed; retrying.", error);
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`Vault #${memberId} did not update in the provider.`);
+    }
     await new Promise<void>((resolve) =>
       setTimeout(resolve, DUE_POLL_INTERVAL_MS),
     );
@@ -128,6 +140,7 @@ async function createOwnedVault(
   builder: SubvaultTxBuilder,
   budgetAda = "24",
 ): Promise<VaultRecord> {
+  await meshWallet.init();
   const before = await builder.getWalletVaults();
   const beforeIds = new Set(before.map((vault) => vault.id));
   const previousRegistryRef = await fetchRegistryRef();
@@ -204,13 +217,15 @@ async function waitForDueVaultBatch(
   }
 }
 
-function createBuilder(): SubvaultTxBuilder {
+async function createBuilder(): Promise<SubvaultTxBuilder> {
+  await meshWallet.init();
   return new SubvaultTxBuilder({
     wallet: meshWallet as unknown as BrowserWallet,
   });
 }
 
 async function createCollectionBuilder(): Promise<SubvaultTxBuilder> {
+  await meshWallet.init();
   const providerAddress = process.env.APP_WALLET_ADDRESS?.trim();
   if (!providerAddress) {
     throw new Error("APP_WALLET_ADDRESS is required for collection.");
@@ -219,21 +234,25 @@ async function createCollectionBuilder(): Promise<SubvaultTxBuilder> {
   if (!paymentKeyHash) {
     throw new Error("APP_WALLET_ADDRESS must have a public-key payment credential.");
   }
-  const enterpriseAddress = serializeAddressObj(
-    {
-      constructor: 0,
-      fields: [
-        { constructor: 0, fields: [{ bytes: paymentKeyHash }] },
-        { constructor: 1, fields: [] },
-      ],
+  const mnemonic = process.env.APP_MNEMONIC?.trim();
+  if (!mnemonic) throw new Error("APP_MNEMONIC is required for collection.");
+  const changeWallet = new MeshWallet({
+    accountIndex: 1,
+    networkId: 0,
+    fetcher: getProvider(),
+    submitter: getProvider(),
+    key: {
+      type: "mnemonic",
+      words: mnemonic.split(/\s+/),
     },
-    0,
-  );
+  });
+  await changeWallet.init();
+  const changeAddress = await changeWallet.getChangeAddress();
   const baseAddress = await meshWallet.getChangeAddress();
   const collectionWallet = {
     getNetworkId: meshWallet.getNetworkId.bind(meshWallet),
-    getChangeAddress: async () => enterpriseAddress,
-    getUsedAddresses: async () => [baseAddress, enterpriseAddress],
+    getChangeAddress: async () => changeAddress,
+    getUsedAddresses: async () => [baseAddress, changeAddress],
     getUnusedAddresses: async () => [],
     getUtxos: meshWallet.getUtxos.bind(meshWallet),
     getCollateral: meshWallet.getCollateral.bind(meshWallet),
@@ -247,7 +266,7 @@ async function createCollectionBuilder(): Promise<SubvaultTxBuilder> {
 }
 
 async function createInitializedBuilder(): Promise<SubvaultTxBuilder> {
-  const builder = createBuilder();
+  const builder = await createBuilder();
   await builder.initialize();
   const state = await builder.getVaults();
   if (!state.initialized) {
@@ -339,23 +358,54 @@ async function createInitializedBuilder(): Promise<SubvaultTxBuilder> {
     async () => {
       const builder = await createInitializedBuilder();
       const vault = await createOwnedVault(builder);
+      const collectionBuilder = await createCollectionBuilder();
       const firstDue = await waitForVault(
         builder,
         vault.id,
         (item) => item.status === "due",
       );
-      await confirmTransaction(await builder.charge([firstDue]));
+      await confirmTransaction(await collectionBuilder.charge([firstDue]));
 
       const secondDue = await waitForVault(
         builder,
         vault.id,
         (item) => item.status === "due",
       );
-      const txHash = await builder.charge([secondDue]);
+      const txHash = await collectionBuilder.charge([secondDue]);
       await confirmAndRecord("chargeOnTime", txHash);
 
       expect(secondDue.cycles).toBe(2);
       expect(feeForNextCycle(secondDue.cycles)).toBe(BigInt(9_000_000));
+      expect(txHash).toMatch(/^[0-9a-f]{64}$/);
+    },
+    1_800_000,
+  );
+
+  test(
+    "collects one newly subscribed vault",
+    async () => {
+      const builder = await createInitializedBuilder();
+      const vault = await createOwnedVault(builder);
+      const due = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.status === "due",
+      );
+
+      const collectionBuilder = await createCollectionBuilder();
+      const txHash = await collectionBuilder.charge([due]);
+      await confirmAndRecord("collectSingle", txHash);
+      const collected = await waitForVault(
+        builder,
+        vault.id,
+        (item) => item.cycles === due.cycles + 1,
+      );
+
+      expect(due.cycles).toBe(1);
+      expect(collected.cycles).toBe(2);
+      expect(collected.balance).toBe(
+        due.balance - feeForNextCycle(due.cycles),
+      );
       expect(txHash).toMatch(/^[0-9a-f]{64}$/);
     },
     1_800_000,
@@ -380,7 +430,8 @@ async function createInitializedBuilder(): Promise<SubvaultTxBuilder> {
         (item) => item.status === "due",
       );
 
-      const txHash = await builder.charge([overdue]);
+      const collectionBuilder = await createCollectionBuilder();
+      const txHash = await collectionBuilder.charge([overdue]);
       await confirmAndRecord("chargeLate", txHash);
       const charged = await waitForVault(
         builder,

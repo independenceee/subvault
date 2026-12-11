@@ -5,7 +5,7 @@ import { findDistinctChangeAddress } from "../lib/cardano/subscriptions";
 const PAYMENT_KEY_HASH = "00".repeat(28);
 const STAKE_KEY_HASH = "11".repeat(28);
 
-function serializeAddress(
+function addressFromHashes(
   paymentKeyHash: string,
   stakeCredentialHash?: string,
 ): string {
@@ -20,7 +20,9 @@ function serializeAddress(
               fields: [
                 {
                   constructor: 0,
-                  fields: [{ bytes: stakeCredentialHash }],
+                  fields: [
+                    { constructor: 0, fields: [{ bytes: stakeCredentialHash }] },
+                  ],
                 },
               ],
             }
@@ -33,11 +35,8 @@ function serializeAddress(
 
 describe("provider collection change address", () => {
   test("uses a wallet address other than the provider address", async () => {
-    const providerAddress = serializeAddress(PAYMENT_KEY_HASH);
-    const alternateAddress = serializeAddress(
-      PAYMENT_KEY_HASH,
-      STAKE_KEY_HASH,
-    );
+    const providerAddress = addressFromHashes(PAYMENT_KEY_HASH);
+    const alternateAddress = addressFromHashes(PAYMENT_KEY_HASH, STAKE_KEY_HASH);
 
     await expect(
       findDistinctChangeAddress(
@@ -51,8 +50,9 @@ describe("provider collection change address", () => {
     ).resolves.toBe(alternateAddress);
   });
 
-  test("rejects an enterprise provider wallet without a second address", async () => {
-    const providerAddress = serializeAddress(PAYMENT_KEY_HASH);
+  test("uses an enterprise change address when the provider has no second address", async () => {
+    const providerAddress = addressFromHashes(PAYMENT_KEY_HASH, STAKE_KEY_HASH);
+    const alternateAddress = addressFromHashes(PAYMENT_KEY_HASH);
 
     await expect(
       findDistinctChangeAddress(
@@ -63,6 +63,6 @@ describe("provider collection change address", () => {
         },
         providerAddress,
       ),
-    ).rejects.toThrow("provider wallet must expose a second address");
+    ).resolves.toBe(alternateAddress);
   });
 });

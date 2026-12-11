@@ -7,6 +7,7 @@ export type EvidenceKey =
   | "topUp"
   | "cancel"
   | "chargeOnTime"
+  | "collectSingle"
   | "chargeLate"
   | "batchCollect";
 
@@ -49,6 +50,7 @@ export const initialEvidence: EvidenceReport = {
     topUp: emptyEvidence("Không đổi datum"),
     cancel: emptyEvidence("Burn cặp 100/222"),
     chargeOnTime: emptyEvidence("Có ít nhất một lần chạm tier giảm giá"),
+    collectSingle: emptyEvidence("Subscribe rồi collect đúng 1 vault"),
     chargeLate: emptyEvidence("Chỉ thu 1 kỳ"),
     batchCollect: emptyEvidence("Chính xác 3 vault"),
   },
