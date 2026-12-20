@@ -95,6 +95,13 @@ export default function PoolApp() {
     () => members.filter((member) => member.nextChargeAt <= now),
     [members, now],
   );
+  // Thành viên đủ số dư trả phí kỳ tới mới thu được.
+  const canPay = useCallback(
+    (member: MemberState) =>
+      member.balance >= feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles),
+    [deployment],
+  );
+  const chargeableDue = useMemo(() => dueMembers.filter(canPay), [dueMembers, canPay]);
   const providerKey = useMemo(() => {
     try {
       return getProviderKeyHash();
@@ -172,6 +179,9 @@ export default function PoolApp() {
     (sum, member) => sum + feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles),
     BigInt(0),
   );
+  const selectedPayable = selectedMembers.every(canPay);
+  const poolCoversFee =
+    pool !== null && pool.lovelace - selectedFee >= (deployment?.reserve ?? BigInt(0));
 
   return (
     <div className="shell">
@@ -255,7 +265,7 @@ export default function PoolApp() {
         <article className="panel">
           <header className="panel-head">
             <h2>Thu phí theo lô</h2>
-            <span className="badge">{dueMembers.length} due</span>
+            <span className="badge">{chargeableDue.length}/{dueMembers.length} thu được</span>
           </header>
           <p className="panel-copy">
             Chọn các thành viên đến hạn. Một giao dịch xử lý tất cả, pool chỉ có một
@@ -264,10 +274,14 @@ export default function PoolApp() {
           <div className="due-list">
             {dueMembers.length === 0 && <p className="empty">Chưa có thành viên nào đến hạn.</p>}
             {dueMembers.map((member) => (
-              <label key={member.id} className="due-row">
+              <label
+                key={member.id}
+                className={`due-row ${canPay(member) ? "" : "due-row-blocked"}`}
+              >
                 <input
                   type="checkbox"
                   checked={selected.includes(member.id)}
+                  disabled={!canPay(member)}
                   onChange={() => toggle(member.id)}
                 />
                 <span className="due-id">#{member.id}</span>
@@ -275,16 +289,23 @@ export default function PoolApp() {
                 <span className="due-fee">
                   {formatAda(feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles))} ADA
                 </span>
+                {!canPay(member) && <span className="due-warn">thiếu số dư</span>}
               </label>
             ))}
           </div>
           <footer className="panel-foot">
             <span>
               Tổng phí: <b>{formatAda(selectedFee)} ADA</b>
+              {!poolCoversFee && <span className="foot-warn"> · pool không đủ ADA</span>}
+              {selected.length > 0 && !selectedPayable && (
+                <span className="foot-warn"> · có thành viên thiếu số dư</span>
+              )}
             </span>
             <button
               className="btn btn-primary"
-              disabled={!wallet || !selected.length || busy !== null}
+              disabled={
+                !wallet || !selected.length || busy !== null || !selectedPayable || !poolCoversFee
+              }
               onClick={() =>
                 void runTx(`Thu phí ${selected.length} thành viên`, () =>
                   charge(wallet!, selected),
@@ -486,8 +507,14 @@ function MemberRow({
       </td>
       <td className="when">{formatWhen(member.nextChargeAt)}</td>
       <td>
-        <span className={`status ${due ? "due" : "active"}`}>
-          {due ? "đến hạn" : "đang chạy"}
+        <span
+          className={`status ${due && member.balance >= feeForCycle(baseFee, member.paidCycles) ? "due" : due ? "insufficient" : "active"}`}
+        >
+          {due
+            ? member.balance >= feeForCycle(baseFee, member.paidCycles)
+              ? "đến hạn"
+              : "thiếu số dư"
+            : "đang chạy"}
         </span>
         <small className="fee-note">
           phí {formatAda(feeForCycle(baseFee, member.paidCycles))} ADA

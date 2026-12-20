@@ -567,6 +567,22 @@ a:focus-visible {
   font-size: 12.5px;
 }
 
+.due-row-blocked {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.due-row-blocked:hover {
+  background: transparent;
+}
+
+.due-warn,
+.foot-warn {
+  color: var(--err);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 /* ---------- Table ---------- */
 
 .table-panel {
@@ -693,6 +709,15 @@ th:last-child {
 .status.due::before {
   background: var(--accent);
   box-shadow: 0 0 0 3px rgb(191 77 36 / 14%);
+}
+
+.status.insufficient {
+  color: #a8762a;
+}
+
+.status.insufficient::before {
+  background: #c8963e;
+  box-shadow: 0 0 0 3px rgb(200 150 62 / 16%);
 }
 
 .row-actions {

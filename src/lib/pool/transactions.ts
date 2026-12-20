@@ -443,8 +443,19 @@ export async function charge(wallet: SigningWallet, memberIds: number[]): Promis
     (sum, member) => sum + feeForCycle(deployment.baseFee, member.paidCycles),
     BigInt(0),
   );
+  // Báo rõ thành viên nào không đủ số dư cho kỳ tới (thay vì lỗi chung).
+  for (const member of targets) {
+    const fee = feeForCycle(deployment.baseFee, member.paidCycles);
+    if (member.balance < fee) {
+      throw new Error(
+        `Member #${member.id} không đủ số dư cho kỳ tới: cần ${Number(fee) / 1e6} ADA, hiện có ${Number(member.balance) / 1e6} ADA. Hãy nạp thêm trước khi thu.`,
+      );
+    }
+  }
   if (pool.lovelace - totalFee < deployment.reserve) {
-    throw new Error("The pool cannot cover the reserve after charging.");
+    throw new Error(
+      `Pool không đủ ADA để trả ${Number(totalFee) / 1e6} ADA phí thu (còn ${Number(pool.lovelace) / 1e6} ADA, giữ lại ${Number(deployment.reserve) / 1e6} ADA dự phòng).`,
+    );
   }
   const notBefore = Math.max(...targets.map((member) => member.nextChargeAt));
   const slots = await chargeSlots(notBefore);
