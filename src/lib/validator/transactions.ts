@@ -211,6 +211,22 @@ function addFunding(
   const excludedRefs = new Set(
     [collateral, ...excluded].map((utxo) => `${utxo.input.txHash}#${utxo.input.outputIndex}`),
   );
+  // Tự chọn input funding đủ lớn trước khi giao phần còn lại cho coin
+  // selection: ví nhiều UTxO nhỏ (1 ADA) làm selection chọn vừa đủ, khiến
+  // change còn lại thấp hơn min-UTxO và build lỗi INSUFFICIENT_FUNDS
+  // (reason "change"). Gom UTxO lớn nhất cho tới khi đủ ngưỡng đệm.
+  const fundable = walletUtxos
+    .filter((utxo) => !excludedRefs.has(`${utxo.input.txHash}#${utxo.input.outputIndex}`))
+    .sort((a, b) => Number(utxoLovelace(b) - utxoLovelace(a)));
+  const fundingTarget = BigInt(10_000_000);
+  let funding = BigInt(0);
+  let taken = 0;
+  while (taken < fundable.length && funding < fundingTarget) {
+    const utxo = fundable[taken];
+    builder.txIn(utxo.input.txHash, utxo.input.outputIndex, utxo.output.amount, utxo.output.address);
+    funding += utxoLovelace(utxo);
+    taken += 1;
+  }
   builder
     .txInCollateral(
       collateral.input.txHash,
@@ -218,12 +234,13 @@ function addFunding(
       collateral.output.amount,
       collateral.output.address,
     )
-    .selectUtxosFrom(
-      walletUtxos.filter(
-        (utxo) => !excludedRefs.has(`${utxo.input.txHash}#${utxo.input.outputIndex}`),
-      ),
-    )
+    .selectUtxosFrom(fundable.slice(taken))
     .changeAddress(address);
+}
+
+// Tổng lovelace của một UTxO.
+function utxoLovelace(utxo: UTxO): bigint {
+  return BigInt(utxo.output.amount.find((asset) => asset.unit === "lovelace")?.quantity ?? "0");
 }
 
 function attachSpendScript(builder: MeshTxBuilder, deployment: ValidatorDeployment): void {

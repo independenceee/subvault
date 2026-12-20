@@ -122,16 +122,27 @@ validator vault_validator(
     expect state: VaultState = datum_data
     // Chỉ được có đúng một validator UTxO được tiêu và một validator UTxO tiếp tục,
     // nhận diện bằng validator NFT duy nhất.
+    // So credential trước để input ví không phải đọc token.
     let vault_inputs = list.filter(
       transaction.inputs,
       fn(input) {
-        quantity_of(input.output.value, own_hash, vault_nft_name) == 1
+        input.output.address.payment_credential == Script(own_hash) && quantity_of(
+          input.output.value,
+          own_hash,
+          vault_nft_name,
+        ) == 1
       },
     )
     expect [_] = vault_inputs
     let vault_outputs = list.filter(
       transaction.outputs,
-      fn(output) { quantity_of(output.value, own_hash, vault_nft_name) == 1 },
+      fn(output) {
+        output.address.payment_credential == Script(own_hash) && quantity_of(
+          output.value,
+          own_hash,
+          vault_nft_name,
+        ) == 1
+      },
     )
     expect [vault_output] = vault_outputs
     // Đọc trạng thái kế tiếp.
@@ -315,9 +326,10 @@ fn valid_charge(
     upper,
     transaction.validity_range.upper_bound.is_inclusive,
   )
-  // Cập nhật các thành viên cần thu trong một lượt O(số member + số id).
-  let (charged_members, total_fee, charge_ok) = charge_members(
+  // Cập nhật và đối chiếu output song song trong một lượt O(số member + số id).
+  let (total_fee, charge_ok) = charge_members(
     members,
+    output_state.members,
     member_ids,
     lower,
     upper,
@@ -330,8 +342,8 @@ fn valid_charge(
   let output_ada = lovelace_of(vault_output.value)
   let provider_paid = lovelace_to_credential(transaction.outputs, provider)
   and {
-    // Trạng thái kế tiếp chỉ khác ở các member được thu.
-    output_state == VaultState { next_id, members: charged_members },
+    // Bộ đếm id không đổi (members đã được đối chiếu trong charge_members).
+    output_state.next_id == next_id,
     charge_ok,
     strictly_increasing(member_ids),
     list.length(member_ids) > 0,
@@ -362,9 +374,12 @@ fn strictly_increasing(ids: List<Int>) -> Bool {
   }
 }
 
-// Duyệt members một lần, thu đúng các id trong danh sách (đã sắp tăng dần).
+// Duyệt members và output members song song: thu đúng các id (đã sắp tăng
+// dần), mỗi member output phải khớp kỳ vọng (đã thu hoặc giữ nguyên). Không
+// dựng lại cả danh sách rồi so sánh toàn bộ datum như trước.
 fn charge_members(
   members: List<Member>,
+  output_members: List<Member>,
   ids: List<Int>,
   lower: Int,
   upper: Int,
@@ -372,56 +387,66 @@ fn charge_members(
   cycle_milliseconds: Int,
   total_fee: Int,
   ok: Bool,
-) -> (List<Member>, Int, Bool) {
+) -> (Int, Bool) {
   when members is {
-    // Hết member: chỉ hợp lệ khi không còn id nào chưa khớp.
-    [] -> ([], total_fee, ok && list.length(ids) == 0)
+    // Hết member: ids và output cũng phải hết.
+    [] ->
+      (
+        total_fee,
+        ok && list.length(ids) == 0 && list.length(output_members) == 0,
+      )
     [member, ..rest] ->
-      when ids is {
-        // Không còn id cần thu: giữ nguyên phần còn lại, không duyệt thêm.
-        [] -> (members, total_fee, ok)
-        [id, ..remaining_ids] ->
-          if id == member.id {
-            // Thu phí thành viên này.
-            let fee = rules.fee_for_cycle(base_fee, member.paid_cycles)
-            let charged = Member {
-              id: member.id,
-              owner: member.owner,
-              balance: member.balance - fee,
-              paid_cycles: member.paid_cycles + 1,
-              next_charge_at: upper + cycle_milliseconds,
-            }
-            let (tail, fee_sum, tail_ok) = charge_members(
-              rest,
-              remaining_ids,
-              lower,
-              upper,
-              base_fee,
-              cycle_milliseconds,
-              total_fee + fee,
-              ok,
-            )
-            (
-              [charged, ..tail],
-              fee_sum,
-              tail_ok && lower >= member.next_charge_at && member.balance - fee >= 0,
-            )
-          } else if id < member.id {
-            // id không tồn tại (members tăng dần theo id).
-            ([], total_fee, False)
-          } else {
-            // Member này không bị thu, giữ nguyên.
-            let (tail, fee_sum, tail_ok) = charge_members(
-              rest,
-              ids,
-              lower,
-              upper,
-              base_fee,
-              cycle_milliseconds,
-              total_fee,
-              ok,
-            )
-            ([member, ..tail], fee_sum, tail_ok)
+      when output_members is {
+        // Thiếu output tiếp tục.
+        [] -> (total_fee, False)
+        [output_member, ..output_rest] ->
+          when ids is {
+            // Không còn id cần thu: phần đuôi input/output phải y nguyên.
+            [] -> (total_fee, ok && output_members == members)
+            [id, ..remaining_ids] ->
+              if id == member.id {
+                // Thu phí thành viên này và đối chiếu output tương ứng.
+                let fee = rules.fee_for_cycle(base_fee, member.paid_cycles)
+                let expected = Member {
+                  id: member.id,
+                  owner: member.owner,
+                  balance: member.balance - fee,
+                  paid_cycles: member.paid_cycles + 1,
+                  next_charge_at: upper + cycle_milliseconds,
+                }
+                let (fee_sum, tail_ok) = charge_members(
+                  rest,
+                  output_rest,
+                  remaining_ids,
+                  lower,
+                  upper,
+                  base_fee,
+                  cycle_milliseconds,
+                  total_fee + fee,
+                  ok,
+                )
+                (
+                  fee_sum,
+                  tail_ok && output_member == expected && lower >= member.next_charge_at && member.balance - fee >= 0,
+                )
+              } else if id < member.id {
+                // id không tồn tại (members tăng dần theo id).
+                (total_fee, False)
+              } else {
+                // Member này không bị thu: output phải giữ nguyên.
+                let (fee_sum, tail_ok) = charge_members(
+                  rest,
+                  output_rest,
+                  ids,
+                  lower,
+                  upper,
+                  base_fee,
+                  cycle_milliseconds,
+                  total_fee,
+                  ok,
+                )
+                (fee_sum, tail_ok && output_member == member)
+              }
           }
       }
   }
