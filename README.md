@@ -49,15 +49,15 @@ Xem chi tiết trong code `pool/validators/pool.ak` (comment đầy đủ). Tóm
 
 | Giao dịch | TxHash | Fee (lovelace) | ExUnits (mem/cpu) | Size | Ghi chú |
 | --- | --- | ---: | ---: | ---: | --- |
-| Subscribe | `f57924d3df207182f6e4619749a68beb877fd899b0cc5bc281aca797ec7b8085` | 562,586 | 1,210,654/380,438,601 | 3051B | Đăng ký mới, nạp 24 ADA, phí kỳ 1 trả provider |
-| TopUp | `4b4b537c4affcbb1d8969b7be9d0307cff5047af615712bb1ca5c74b81d77dd2` | 353,416 | 701,358/225,010,329 | 1216B | Nạp thêm 5 ADA, giữ nguyên thẻ 100 + trạng thái |
-| Charge đúng hạn | `9208e3713b889dc3d069ade8578cba1aa6189af9cdacddd875e338a4c66297e5` | 372,214 | 866,952/283,634,332 | 1330B | Thu đúng hạn, kỳ 1 → 2 |
-| Charge chạm mốc thăng hạng | `4d83cd0030c61c95b94e2bd5b04110235d9c618dcb6973eef331ac561a60240a` | 372,370 | 868,857/284,281,512 | 1330B | Kỳ 2 → 3, chuyển Silver, phí 9 ADA |
-| Charge trễ | `55cba3a58afe7d5bf522217627a8c47b51f92eee5d41101c7b734f3ec4777fa6` | 373,298 | 880,328/287,962,287 | 1330B | Quá hạn 11 phút, chỉ thu đúng 1 kỳ |
-| Batch Collect | `70743fe2e528b2526c9fa5464095c65306a9e85f278f0d65a0337c10fb084bfe` | 376,036 | 912,154/299,259,908 | 1332B | Thu gộp chính xác 3 gói trong 1 giao dịch |
-| Cancel | `e64103f8509e19375ea106329bc1107daa026d9d38b216342096b678601f08c3` | 454,702 | 1,192,333/369,706,403 | 2637B | Hủy bằng thẻ 222, burn cặp, hoàn số dư |
+| Subscribe | `d88d1d19e78b9591290501e7b8ee68378ef73eaa1d21818e8e060b359e9d667c` | 336,443 | 600,464/196,900,269 | 966B | Đăng ký mới, nạp 12 ADA, phí kỳ 1 trả provider |
+| TopUp | `892cb08fa14bd8452c9237048a9519294ed3ce18bad9d1bb9d00b7563ec60c2b` | 322,979 | 473,142/155,987,715 | 891B | Nạp thêm 5 ADA, giữ nguyên thẻ 100 + trạng thái |
+| Charge đúng hạn | `1eea7f8f5eeb74a1d44e19644433fb61d9ccb68e9199c3ea348d40440fa6837b` | 334,277 | 579,539/198,251,486 | 942B | Thu đúng hạn, kỳ 1 → 2 |
+| Charge chạm mốc thăng hạng | `0070a6bccc7013a3b31cb430b51cd490f06368780fe3cec7c314723fe2d646c2` | 334,433 | 581,444/198,898,666 | 942B | Kỳ 2 → 3, chuyển Silver, phí 9 ADA |
+| Charge trễ | `4cb15abdd058fdf6200b3877d86da52a3cf4975a3e9d68e2988b3b9696447f57` | 341,306 | 629,377/215,579,159 | 1008B | Quá hạn 11 phút, chỉ thu đúng 1 kỳ |
+| Batch Collect | `14b5b4b0646de22094eea44bbabae5237cd0d782fdb120cebde71813a3893183` | 332,209 | 588,373/200,947,627 | 879B | Thu gộp chính xác 3 gói trong 1 giao dịch |
+| Cancel | `e5b0b9acc7a7c733061e70edeb79fc4f387dcf048c573bef3a58d251395a1deb` | 354,427 | 785,204/251,502,002 | 1043B | Hủy bằng thẻ 222, burn cặp, hoàn số dư |
 
-Batch 3 gói: **376,036 lovelace** (≈ 0.125 ADA/gói) chỉ với một redeemer duy nhất xử lý cả 3 vault. Mọi giao dịch đều đã xác nhận trên Preprod, kiểm tra tại `https://preprod.cexplorer.io/tx/<TxHash>`.
+Batch 3 gói: **332.209 lovelace** (≈ 0,111 ADA/gói) chỉ với một redeemer duy nhất xử lý cả 3 vault. Mọi giao dịch đều đã xác nhận trên Preprod, kiểm tra tại `https://preprod.cexplorer.io/tx/<TxHash>`.
 
 ## 5. Cài đặt và chạy
 
