@@ -160,11 +160,6 @@ export function getProviderKeyHash(): string {
   return hash;
 }
 
-// Tổng ADA của một UTxO (chỉ lovelace).
-export function lovelaceOf(amount: Array<{ unit: string; quantity: string }>): bigint {
-  return BigInt(amount.find((asset) => asset.unit === "lovelace")?.quantity ?? "0");
-}
-
 export function lovelaceAsset(value: bigint): { unit: string; quantity: string } {
   return { unit: "lovelace", quantity: value.toString() };
 }
