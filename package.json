@@ -1,18 +1,16 @@
 {
-  "name": "subvault",
+  "name": "web3-subscription-vault",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint src scripts",
+    "lint": "eslint src scripts pool/cli.ts",
     "test": "jest",
-    "test:preprod": "jest src/tests/mesh.test.ts --runInBand",
-    "test:preprod:case": "jest src/tests/mesh.test.ts --runInBand --testNamePattern",
-    "test-results:report": "bun run scripts/generate-preprod-evidence.ts",
-    "contracts:check": "cd contract && aiken check",
-    "contracts:build": "cd contract && aiken build && cd .. && bun run scripts/sync-blueprint.ts"
+    "contracts:check": "cd pool && aiken check",
+    "contracts:build": "cd pool && aiken build && cd .. && bun run scripts/sync-blueprint.ts",
+    "cli": "cd pool && bun cli.ts"
   },
   "dependencies": {
     "@aiken-lang/aikup": "^0.0.11",

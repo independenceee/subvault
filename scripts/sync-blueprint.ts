@@ -1,11 +1,15 @@
-import { copyFileSync, mkdirSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
-const source = resolve(process.cwd(), "contract", "plutus.json");
+// Build contract trong pool/ trước, rồi copy blueprint sang public/ để
+// browser và server dùng chung một bản.
+const source = resolve(process.cwd(), "pool", "plutus.json");
 const targetDirectory = resolve(process.cwd(), "public", "contracts");
 const target = resolve(targetDirectory, "plutus.json");
 
 if (!existsSync(source)) {
+  console.error(`Blueprint không tồn tại: ${source}. Chạy "aiken build" trong pool/ trước.`);
+  process.exit(1);
 }
 
 mkdirSync(targetDirectory, { recursive: true });

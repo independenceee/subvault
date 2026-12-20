@@ -13,12 +13,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Subvault — Membership, on autopilot",
+  title: "PoolVault — Subscription pool trên Cardano",
   description:
-    "A Cardano subscription vault with dynamic CIP-68 membership. Preprod demo.",
+    "Pooled-state subscription vault: toàn bộ thành viên trong một UTxO, batch charge một lần chạy script. Aiken V3 + MeshJS, Preprod.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html
       lang="vi"

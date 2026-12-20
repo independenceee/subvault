@@ -1,5 +1,5 @@
-import SubvaultApp from "../components/subvault-app";
+import PoolApp from "../components/pool-app";
 
 export default function Home() {
-  return <SubvaultApp />;
+  return <PoolApp />;
 }
