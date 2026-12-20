@@ -1,16 +1,16 @@
 import { MeshWallet } from "@meshsdk/core";
-import { getDeployment, getProvider } from "../src/lib/pool/config";
-import { fetchPool } from "../src/lib/pool/state";
+import { getDeployment, getProvider } from "../src/lib/validator/config";
+import { fetchValidator } from "../src/lib/validator/state";
 import {
   cancel,
   charge,
   deployReferenceScript,
   feeForCycle,
-  initializePool,
+  initializeValidator,
   subscribe,
   tierForCycles,
   topUp,
-} from "../src/lib/pool/transactions";
+} from "../src/lib/validator/transactions";
 
 // CLI quản lý pool: bun src/cli.ts <command> [args]
 // Dùng mnemonic trong APP_MNEMONIC (chỉ testnet).
@@ -31,8 +31,8 @@ async function wallet(): Promise<MeshWallet> {
 
 async function status(): Promise<void> {
   const deployment = await getDeployment();
-  const pool = await fetchPool();
-  console.log(`pool address : ${deployment.poolAddress}`);
+  const pool = await fetchValidator();
+  console.log(`pool address : ${deployment.validatorAddress}`);
   console.log(`script hash  : ${deployment.scriptHash}`);
   console.log(`reference    : ${deployment.reference ? `${deployment.reference.txHash}#${deployment.reference.outputIndex}` : "inline script"}`);
   if (!pool) {
@@ -61,7 +61,7 @@ async function main(): Promise<void> {
     case "deploy-ref":
       return void console.log(await deployReferenceScript(meshWallet!));
     case "init":
-      return void console.log(await initializePool(meshWallet!));
+      return void console.log(await initializeValidator(meshWallet!));
     case "subscribe":
       if (!args[0]) throw new Error("Usage: subscribe <depositAda>");
       return void console.log(await subscribe(meshWallet!, args[0]));

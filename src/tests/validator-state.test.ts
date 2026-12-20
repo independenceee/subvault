@@ -1,16 +1,16 @@
 import { describe, expect, test } from "@jest/globals";
 import {
-  decodePoolState,
-  encodePoolState,
+  decodeVaultState,
+  encodeVaultState,
   memberName,
   referenceUnit,
   userUnit,
-  type PoolState,
-} from "../lib/pool/state";
-import { feeForCycle, tierForCycles } from "../lib/pool/transactions";
+  type VaultState,
+} from "../lib/validator/state";
+import { feeForCycle, tierForCycles } from "../lib/validator/transactions";
 
 const owner = "ab".repeat(28);
-const state: PoolState = {
+const state: VaultState = {
   nextId: 3,
   members: [
     { id: 1, owner, balance: BigInt(12_000_000), paidCycles: 1, nextChargeAt: 1_797_744_000_000 },
@@ -18,14 +18,14 @@ const state: PoolState = {
   ],
 };
 
-describe("pool datum", () => {
+describe("validator datum", () => {
   test("encode rồi decode giữ nguyên trạng thái", () => {
-    expect(decodePoolState(encodePoolState(state))).toEqual(state);
+    expect(decodeVaultState(encodeVaultState(state))).toEqual(state);
   });
 
   test("decode từ chối datum sai constructor", () => {
     const broken = { constructor: 1, fields: [{ int: 1 }, { list: [] }] };
-    expect(() => decodePoolState(broken)).toThrow();
+    expect(() => decodeVaultState(broken)).toThrow();
   });
 
   test("decode từ chối member thiếu trường", () => {
@@ -36,7 +36,7 @@ describe("pool datum", () => {
         { list: [{ constructor: 0, fields: [{ int: 1 }] }] },
       ],
     };
-    expect(() => decodePoolState(broken)).toThrow(/5 fields/);
+    expect(() => decodeVaultState(broken)).toThrow(/5 fields/);
   });
 
   test("member name và unit CIP-68 đúng chuẩn", () => {

@@ -12,12 +12,12 @@ import {
   getProviderKeyHash,
   lovelaceAsset,
   MAX_VALIDITY_WINDOW_MS,
-  POOL_NFT_NAME,
-  type PoolDeployment,
+  VAULT_NFT_NAME,
+  type ValidatorDeployment,
 } from "./config";
 import {
-  encodePoolState,
-  fetchPool,
+  encodeVaultState,
+  fetchValidator,
   referenceUnit,
   unitBalance,
   userUnit,
@@ -98,16 +98,25 @@ function validityNotBefore(slots: Slots, notBeforeMs: number): Slots {
 // Cửa sổ validity cho charge: chờ tới khi giờ chain đạt thời điểm đến hạn rồi
 // mới dựng cửa sổ (đồng hồ local có thể nhanh hơn chain nên "due" theo local
 // chưa chắc đã due trên chain).
-async function chargeSlots(notBefore: number): Promise<Slots> {
+async function chargeSlots(notBefore: number, marginMs = 0): Promise<Slots> {
   const config = SLOT_CONFIG_NETWORK.preprod;
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
     const slots = validitySlots(await getProvider().fetchLatestBlock());
     // start lùi 5 slot so với slot hiện tại, nên start + 5 xấp xỉ giờ chain.
+    // Cộng margin vì đồng hồ local có thể nhanh hơn chain vài chục giây.
     const chainTime = slotToBeginUnixTime(slots.start + 5, config);
-    if (chainTime >= notBefore) return validityNotBefore(slots, notBefore);
+    if (chainTime >= notBefore + marginMs) {
+      return validityNotBefore(slots, notBefore);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10_000));
   }
   throw new Error("Chain time did not reach the member due time.");
+}
+
+// Slot chứa một thời điểm POSIX (ms), dùng để tính chênh lệch khi retry.
+function slotAtTime(ms: number): number {
+  const config = SLOT_CONFIG_NETWORK.preprod;
+  return Math.ceil(config.zeroSlot + (ms - config.zeroTime) / config.slotLength);
 }
 
 // Lấy slot hiện tại từ lỗi submit của node (OutsideValidityIntervalUTxO).
@@ -217,7 +226,7 @@ function addFunding(
     .changeAddress(address);
 }
 
-function attachSpendScript(builder: MeshTxBuilder, deployment: PoolDeployment): void {
+function attachSpendScript(builder: MeshTxBuilder, deployment: ValidatorDeployment): void {
   if (deployment.reference) {
     builder.spendingTxInReference(
       deployment.reference.txHash,
@@ -228,7 +237,7 @@ function attachSpendScript(builder: MeshTxBuilder, deployment: PoolDeployment): 
   }
 }
 
-function attachMintScript(builder: MeshTxBuilder, deployment: PoolDeployment): void {
+function attachMintScript(builder: MeshTxBuilder, deployment: ValidatorDeployment): void {
   if (deployment.reference) {
     builder.mintTxInReference(
       deployment.reference.txHash,
@@ -273,21 +282,21 @@ export async function deployReferenceScript(wallet: SigningWallet): Promise<stri
 }
 
 // Khởi tạo pool một lần bằng seed UTxO: mint pool NFT và tạo UTxO trạng thái.
-export async function initializePool(wallet: SigningWallet): Promise<string> {
+export async function initializeValidator(wallet: SigningWallet): Promise<string> {
   const deployment = await getDeployment();
-  const existing = await fetchPool();
+  const existing = await fetchValidator();
   if (existing) throw new Error("The pool is already initialized.");
   const latestBlock = await getProvider().fetchLatestBlock();
   const slots = validitySlots(latestBlock);
   const protocolParameters = await getProvider().fetchProtocolParameters();
   const seedRef = `${deployment.seed.txHash}#${deployment.seed.outputIndex}`;
-  const initialDatum = encodePoolState({ nextId: 1, members: [] });
+  const initialDatum = encodeVaultState({ nextId: 1, members: [] });
   const poolMinimum = getUtxoMinLovelace(
     {
-      address: deployment.poolAddress,
+      address: deployment.validatorAddress,
       amount: [
         lovelaceAsset(deployment.reserve),
-        { unit: deployment.poolNftUnit, quantity: "1" },
+        { unit: deployment.validatorNftUnit, quantity: "1" },
       ],
       plutusData: serializeData(initialDatum, "JSON"),
     },
@@ -300,21 +309,21 @@ export async function initializePool(wallet: SigningWallet): Promise<string> {
       (utxo) => `${utxo.input.txHash}#${utxo.input.outputIndex}` === seedRef,
     );
     if (!seedUtxo) {
-      throw new Error(`POOL_SEED_UTXO ${seedRef} is not available in the wallet.`);
+      throw new Error(`VALIDATOR_SEED_UTXO ${seedRef} is not available in the wallet.`);
     }
     if (seedUtxo.output.amount.length !== 1 || seedUtxo.output.amount[0].unit !== "lovelace") {
-      throw new Error("POOL_SEED_UTXO must be a pure-ADA UTxO.");
+      throw new Error("VALIDATOR_SEED_UTXO must be a pure-ADA UTxO.");
     }
     builder
       .txIn(seedUtxo.input.txHash, seedUtxo.input.outputIndex, seedUtxo.output.amount, seedUtxo.output.address)
       .mintPlutusScriptV3()
-      .mint("1", deployment.scriptHash, POOL_NFT_NAME);
+      .mint("1", deployment.scriptHash, VAULT_NFT_NAME);
     attachMintScript(builder, deployment);
     builder
       .mintRedeemerValue(mintRedeemers.initialize, "JSON")
-      .txOut(deployment.poolAddress, [
+      .txOut(deployment.validatorAddress, [
         lovelaceAsset(poolMinimum > deployment.reserve ? poolMinimum : deployment.reserve),
-        { unit: deployment.poolNftUnit, quantity: "1" },
+        { unit: deployment.validatorNftUnit, quantity: "1" },
       ])
       .txOutInlineDatumValue(initialDatum, "JSON")
       .requiredSignerHash(paymentKeyHash)
@@ -328,7 +337,7 @@ export async function initializePool(wallet: SigningWallet): Promise<string> {
 // Đăng ký thành viên: thêm member vào state, mint cặp CIP68, gửi thẻ user.
 export async function subscribe(wallet: SigningWallet, depositAda: string): Promise<string> {
   const deployment = await getDeployment();
-  const pool = await fetchPool();
+  const pool = await fetchValidator();
   if (!pool) throw new Error("Initialize the pool before subscribing.");
   const deposit = adaToLovelace(depositAda);
   if (deposit <= BigInt(0)) throw new Error("Deposit must be greater than zero.");
@@ -375,12 +384,12 @@ export async function subscribe(wallet: SigningWallet, depositAda: string): Prom
   attachMintScript(builder, deployment);
   builder
     .mintRedeemerValue(mintRedeemers.mintPair, "JSON")
-    .txOut(deployment.poolAddress, [
+    .txOut(deployment.validatorAddress, [
       lovelaceAsset(pool.lovelace + deposit),
       { unit: reference, quantity: "1" },
       ...pool.utxo.output.amount.filter((asset) => asset.unit !== "lovelace" && asset.unit !== reference),
     ])
-    .txOutInlineDatumValue(encodePoolState(nextState), "JSON")
+    .txOutInlineDatumValue(encodeVaultState(nextState), "JSON")
     .txOut(address, [
       lovelaceAsset(userMinimum),
       { unit: user, quantity: "1" },
@@ -397,7 +406,7 @@ export async function subscribe(wallet: SigningWallet, depositAda: string): Prom
 // Nạp thêm ADA cho một thành viên.
 export async function topUp(wallet: SigningWallet, memberId: number, amountAda: string): Promise<string> {
   const deployment = await getDeployment();
-  const pool = await fetchPool();
+  const pool = await fetchValidator();
   if (!pool) throw new Error("The pool is not initialized.");
   const amount = adaToLovelace(amountAda);
   if (amount <= BigInt(0)) throw new Error("Top-up amount must be greater than zero.");
@@ -419,11 +428,11 @@ export async function topUp(wallet: SigningWallet, memberId: number, amountAda: 
     .txInRedeemerValue(spendRedeemers.topUp(memberId), "JSON");
   attachSpendScript(builder, deployment);
   builder
-    .txOut(deployment.poolAddress, [
+    .txOut(deployment.validatorAddress, [
       lovelaceAsset(pool.lovelace + amount),
       ...pool.utxo.output.amount.filter((asset) => asset.unit !== "lovelace"),
     ])
-    .txOutInlineDatumValue(encodePoolState(nextState), "JSON");
+    .txOutInlineDatumValue(encodeVaultState(nextState), "JSON");
   addFunding(builder, walletUtxos, collateral, address, [pool.utxo]);
   return signAndSubmit(builder, wallet);
 }
@@ -431,7 +440,7 @@ export async function topUp(wallet: SigningWallet, memberId: number, amountAda: 
 // Thu phí một hoặc nhiều thành viên trong một giao dịch.
 export async function charge(wallet: SigningWallet, memberIds: number[]): Promise<string> {
   const deployment = await getDeployment();
-  const pool = await fetchPool();
+  const pool = await fetchValidator();
   if (!pool) throw new Error("The pool is not initialized.");
   if (!memberIds.length) throw new Error("Select at least one member.");
   const targets = memberIds.map((id) => {
@@ -458,53 +467,67 @@ export async function charge(wallet: SigningWallet, memberIds: number[]): Promis
     );
   }
   const notBefore = Math.max(...targets.map((member) => member.nextChargeAt));
-  const slots = await chargeSlots(notBefore);
-  return submitWithValidityRetry(async (rawValidity) => {
-  const validity = validityNotBefore(rawValidity, notBefore);
-  const { builder, address, collateral, walletUtxos } = await buildBase(wallet);
-  const nextState = {
-    nextId: pool.state.nextId,
-    members: pool.state.members.map((member) => {
-      if (!memberIds.includes(member.id)) return member;
-      const fee = feeForCycle(deployment.baseFee, member.paidCycles);
-      return {
-        ...member,
-        balance: member.balance - fee,
-        paidCycles: member.paidCycles + 1,
-        nextChargeAt: validity.endTime + deployment.cycleMs,
-      };
-    }),
-  };
-  for (const member of targets) {
-    if (member.nextChargeAt > slotToBeginUnixTime(validity.start, SLOT_CONFIG_NETWORK.preprod)) {
-      throw new Error(`Member #${member.id} is not due yet.`);
+  // Thử tối đa 4 lần: nếu node báo lower bound còn ở tương lai (đồng hồ local
+  // nhanh hơn chain), ngủ đúng phần chênh rồi dựng lại với margin lớn hơn.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const slotsForAttempt = await chargeSlots(notBefore, attempt * 20_000);
+    try {
+      return await submitWithValidityRetry(async (rawValidity) => {
+        const validity = validityNotBefore(rawValidity, notBefore);
+        const { builder, address, collateral, walletUtxos } = await buildBase(wallet);
+        const nextState = {
+          nextId: pool.state.nextId,
+          members: pool.state.members.map((member) => {
+            if (!memberIds.includes(member.id)) return member;
+            const fee = feeForCycle(deployment.baseFee, member.paidCycles);
+            return {
+              ...member,
+              balance: member.balance - fee,
+              paidCycles: member.paidCycles + 1,
+              nextChargeAt: validity.endTime + deployment.cycleMs,
+            };
+          }),
+        };
+        for (const member of targets) {
+          if (member.nextChargeAt > slotToBeginUnixTime(validity.start, SLOT_CONFIG_NETWORK.preprod)) {
+            throw new Error(`Member #${member.id} is not due yet.`);
+          }
+        }
+        builder
+          .spendingPlutusScriptV3()
+          .txIn(pool.utxo.input.txHash, pool.utxo.input.outputIndex, pool.utxo.output.amount, pool.utxo.output.address)
+          .txInInlineDatumPresent()
+          .txInRedeemerValue(spendRedeemers.charge(memberIds), "JSON");
+        attachSpendScript(builder, deployment);
+        builder
+          .txOut(deployment.validatorAddress, [
+            lovelaceAsset(pool.lovelace - totalFee),
+            ...pool.utxo.output.amount.filter((asset) => asset.unit !== "lovelace"),
+          ])
+          .txOutInlineDatumValue(encodeVaultState(nextState), "JSON")
+          .txOut(deployment.providerAddress, [lovelaceAsset(totalFee)])
+          .requiredSignerHash(getProviderKeyHash())
+          .invalidBefore(validity.start)
+          .invalidHereafter(validity.end);
+        addFunding(builder, walletUtxos, collateral, address, [pool.utxo]);
+        return builder;
+      }, wallet, slotsForAttempt);
+    } catch (error) {
+      const currentSlot = submissionSlot(error);
+      const dueSlot = slotAtTime(notBefore);
+      if (!currentSlot || currentSlot >= dueSlot || attempt === 3) throw error;
+      const waitMs = (dueSlot - currentSlot + 15) * 1000;
+      console.log(`Charge: chain chưa tới hạn, chờ ${Math.ceil(waitMs / 1000)}s rồi thử lại.`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }
-  builder
-    .spendingPlutusScriptV3()
-    .txIn(pool.utxo.input.txHash, pool.utxo.input.outputIndex, pool.utxo.output.amount, pool.utxo.output.address)
-    .txInInlineDatumPresent()
-    .txInRedeemerValue(spendRedeemers.charge(memberIds), "JSON");
-  attachSpendScript(builder, deployment);
-  builder
-    .txOut(deployment.poolAddress, [
-      lovelaceAsset(pool.lovelace - totalFee),
-      ...pool.utxo.output.amount.filter((asset) => asset.unit !== "lovelace"),
-    ])
-    .txOutInlineDatumValue(encodePoolState(nextState), "JSON")
-    .txOut(deployment.providerAddress, [lovelaceAsset(totalFee)])
-    .requiredSignerHash(getProviderKeyHash())
-    .invalidBefore(validity.start)
-    .invalidHereafter(validity.end);
-  addFunding(builder, walletUtxos, collateral, address, [pool.utxo]);
-  return builder;
-  }, wallet, slots);
+  throw new Error("Charge retry is exhausted.");
 }
 
 // Hủy thành viên: xóa khỏi state, hoàn tiền cho owner, burn cặp CIP68.
 export async function cancel(wallet: SigningWallet, memberId: number): Promise<string> {
   const deployment = await getDeployment();
-  const pool = await fetchPool();
+  const pool = await fetchValidator();
   if (!pool) throw new Error("The pool is not initialized.");
   const target = pool.state.members.find((member) => member.id === memberId);
   if (!target) throw new Error(`Member #${memberId} does not exist.`);
@@ -541,11 +564,11 @@ export async function cancel(wallet: SigningWallet, memberId: number): Promise<s
   builder
     .mintRedeemerValue(mintRedeemers.burnPair, "JSON")
     .txOut(address, [lovelaceAsset(target.balance)])
-    .txOut(deployment.poolAddress, [
+    .txOut(deployment.validatorAddress, [
       lovelaceAsset(pool.lovelace - target.balance),
       ...pool.utxo.output.amount.filter((asset) => asset.unit !== "lovelace" && asset.unit !== reference),
     ])
-    .txOutInlineDatumValue(encodePoolState(nextState), "JSON")
+    .txOutInlineDatumValue(encodeVaultState(nextState), "JSON")
     .requiredSignerHash(holder);
   addFunding(builder, spendable, collateral, address, [pool.utxo, userToken]);
   return signAndSubmit(builder, wallet);

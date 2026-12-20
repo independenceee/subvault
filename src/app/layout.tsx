@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "PoolVault — Subscription pool trên Cardano",
+  title: "Vault Validator — Subscription vault trên Cardano",
   description:
-    "Pooled-state subscription vault: toàn bộ thành viên trong một UTxO, batch charge một lần chạy script. Aiken V3 + MeshJS, Preprod.",
+    "Vault-validator subscription pooling: toàn bộ thành viên trong một UTxO, batch charge một lần chạy script. Aiken V3 + MeshJS, Preprod.",
 };
 
 export default function RootLayout({

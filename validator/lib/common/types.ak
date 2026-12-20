@@ -1,8 +1,8 @@
 // Import khóa xác minh của chủ sở hữu thành viên.
 use aiken/crypto.{VerificationKeyHash}
 
-// Một thành viên trong pool. Toàn bộ trạng thái của mọi thành viên nằm trong
-// một datum duy nhất của UTxO pool (pooled state machine), khác với thiết kế
+// Một thành viên trong validator. Toàn bộ trạng thái của mọi thành viên nằm trong
+// một datum duy nhất của UTxO validator (mô hình trạng thái tập trung), khác với thiết kế
 // mỗi thành viên một vault UTxO riêng.
 pub type Member {
   Member {
@@ -10,7 +10,7 @@ pub type Member {
     id: Int,
     // Khóa xác minh của chủ sở hữu (người ký khi cancel).
     owner: VerificationKeyHash,
-    // Số ADA còn lại trong pool thuộc về thành viên này (trả phí).
+    // Số ADA còn lại trong validator thuộc về thành viên này (trả phí).
     balance: Int,
     // Số chu kỳ đã thanh toán (tính hạng giảm giá).
     paid_cycles: Int,
@@ -19,13 +19,13 @@ pub type Member {
   }
 }
 
-// Trạng thái của pool: bộ đếm id và danh sách thành viên sắp xếp theo id.
-pub type PoolState {
-  PoolState { next_id: Int, members: List<Member> }
+// Trạng thái của validator: bộ đếm id và danh sách thành viên sắp xếp theo id.
+pub type VaultState {
+  VaultState { next_id: Int, members: List<Member> }
 }
 
-// Redeemer cho entrypoint spend (mọi thao tác trên pool UTxO).
-pub type PoolRedeemer {
+// Redeemer cho entrypoint spend (mọi thao tác trên validator UTxO).
+pub type VaultRedeemer {
   // Đăng ký thành viên mới, mint cặp CIP68; owner nhận thẻ #222.
   Subscribe { owner: VerificationKeyHash }
   // Thu phí nhiều thành viên trong một lần chạy script (batch).
@@ -37,8 +37,8 @@ pub type PoolRedeemer {
 }
 
 // Redeemer cho entrypoint mint.
-pub type PoolMintRedeemer {
-  // Khởi tạo pool một lần duy nhất bằng seed UTxO.
+pub type VaultMintRedeemer {
+  // Khởi tạo validator một lần duy nhất bằng seed UTxO.
   Initialize
   // Mint cặp CIP68 reference/user.
   MintPair
@@ -46,5 +46,5 @@ pub type PoolMintRedeemer {
   BurnPair
 }
 
-// Tên asset của pool NFT đánh dấu UTxO trạng thái duy nhất ("Pool").
-pub const pool_nft_name = #"506f6f6c"
+// Tên asset của validator NFT đánh dấu UTxO trạng thái duy nhất ("Vault").
+pub const vault_nft_name = #"5661756c74"

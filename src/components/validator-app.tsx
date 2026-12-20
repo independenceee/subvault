@@ -1,30 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BrowserWallet, deserializeAddress } from "@meshsdk/core";
+import { BrowserWallet, deserializeAddress, serializeData } from "@meshsdk/core";
+import { getUtxoMinLovelace } from "@meshsdk/transaction";
 import {
   getDeployment,
   getProvider,
   getProviderKeyHash,
-  type PoolDeployment,
-} from "../lib/pool/config";
+  lovelaceAsset,
+  type ValidatorDeployment,
+} from "../lib/validator/config";
 import {
-  fetchPool,
+  encodeVaultState,
+  fetchValidator,
+  userUnit,
   type MemberState,
-  type PoolRecord,
-} from "../lib/pool/state";
+  type ValidatorRecord,
+} from "../lib/validator/state";
 import {
   cancel,
   charge,
   deployReferenceScript,
   feeForCycle,
-  initializePool,
+  initializeValidator,
   subscribe,
   tierForCycles,
   topUp,
-} from "../lib/pool/transactions";
+} from "../lib/validator/transactions";
 
 type Notice = { kind: "info" | "ok" | "err"; text: string } | null;
+type MemberStatus = "active" | "due" | "insufficient";
 
 const short = (value: string, size = 8) =>
   value.length > size * 2 ? `${value.slice(0, size)}…${value.slice(-size)}` : value;
@@ -38,31 +43,54 @@ const messageOf = (error: unknown) =>
 const formatWhen = (ms: number) =>
   new Date(ms).toLocaleString("vi-VN", { hour12: false });
 
-export default function PoolApp() {
+// Đếm ngược mm:ss (hoặc hh:mm:ss khi còn hơn 1 giờ).
+const countdown = (target: number, now: number) => {
+  const seconds = Math.max(0, Math.floor((target - now) / 1000));
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+export default function ValidatorApp() {
   const [wallet, setWallet] = useState<BrowserWallet | null>(null);
   const [walletAddress, setWalletAddress] = useState("");
+  const [walletUnits, setWalletUnits] = useState<Set<string>>(new Set());
   const [wallets, setWallets] = useState<Array<{ id: string; name: string; icon?: string }>>([]);
   const [walletMenu, setWalletMenu] = useState(false);
-  const [deployment, setDeployment] = useState<PoolDeployment | null>(null);
-  const [pool, setPool] = useState<PoolRecord | null>(null);
+  const [deployment, setDeployment] = useState<ValidatorDeployment | null>(null);
+  const [validator, setValidator] = useState<ValidatorRecord | null>(null);
+  const [coinsPerUtxoSize, setCoinsPerUtxoSize] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [deposit, setDeposit] = useState("12");
   const [topUpInputs, setTopUpInputs] = useState<Record<number, string>>({});
+  const [query, setQuery] = useState("");
+  const [view, setView] = useState<"member" | "provider">("member");
+  const [tab, setTab] = useState<"all" | MemberStatus>("all");
   const [log, setLog] = useState<Array<{ label: string; tx: string }>>([]);
+
+  // Đọc giờ ở client (sau mount), làm mới mỗi 15 giây cho đếm ngược/đến hạn.
+  const [now, setNow] = useState(0);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const nextDeployment = await getDeployment();
       setDeployment(nextDeployment);
-      const nextPool = await fetchPool();
-      setPool(nextPool ?? null);
+      const [nextValidator, parameters] = await Promise.all([
+        fetchValidator(),
+        getProvider().fetchProtocolParameters(),
+      ]);
+      setValidator(nextValidator ?? null);
+      setCoinsPerUtxoSize(parameters.coinsPerUtxoSize);
       setSelected((current) =>
-        nextPool
-          ? current.filter((id) => nextPool.state.members.some((member) => member.id === id))
+        nextValidator
+          ? current.filter((id) => nextValidator.state.members.some((member) => member.id === id))
           : [],
       );
     } catch (error) {
@@ -72,10 +100,17 @@ export default function PoolApp() {
     }
   }, []);
 
-  // Đọc dữ liệu trình duyệt và giờ ở client sau mount (không chặn prerender),
-  // tự làm mới trạng thái "đến hạn" mỗi 15 giây. setTimeout tránh setState
-  // đồng bộ ngay trong effect.
-  const [now, setNow] = useState(0);
+  const syncWalletUnits = useCallback(async (instance: BrowserWallet | null) => {
+    if (!instance) {
+      setWalletUnits(new Set());
+      return;
+    }
+    const balance = await instance.getBalance();
+    setWalletUnits(
+      new Set(balance.filter((asset) => BigInt(asset.quantity) > 0).map((asset) => asset.unit)),
+    );
+  }, []);
+
   useEffect(() => {
     // Tải dữ liệu ban đầu sau mount là chủ đích; refresh đặt loading ngay.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -90,18 +125,86 @@ export default function PoolApp() {
       clearInterval(timer);
     };
   }, [refresh]);
-  const members = useMemo(() => pool?.state.members ?? [], [pool]);
-  const dueMembers = useMemo(
-    () => members.filter((member) => member.nextChargeAt <= now),
-    [members, now],
-  );
-  // Thành viên đủ số dư trả phí kỳ tới mới thu được.
+
+  const members = useMemo(() => validator?.state.members ?? [], [validator]);
   const canPay = useCallback(
     (member: MemberState) =>
       member.balance >= feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles),
     [deployment],
   );
-  const chargeableDue = useMemo(() => dueMembers.filter(canPay), [dueMembers, canPay]);
+  // Phân loại 3 trạng thái theo đề: còn hạn / đến hạn đủ số dư / đến hạn thiếu.
+  const statusOf = useCallback(
+    (member: MemberState): MemberStatus =>
+      member.nextChargeAt > now ? "active" : canPay(member) ? "due" : "insufficient",
+    [now, canPay],
+  );
+  const dueMembers = useMemo(
+    () => members.filter((member) => statusOf(member) !== "active"),
+    [members, statusOf],
+  );
+  const chargeableDue = useMemo(
+    () => dueMembers.filter((member) => statusOf(member) === "due"),
+    [dueMembers, statusOf],
+  );
+  const walletMembers = useMemo(() => {
+    if (!deployment || !walletUnits.size) return [];
+    return members.filter((member) => walletUnits.has(userUnit(deployment.scriptHash, member.id)));
+  }, [members, walletUnits, deployment]);
+  const filteredMembers = useMemo(() => {
+    const needle = query.trim().replace(/^#/, "");
+    // Cổng khách hàng chỉ hiện thẻ hội viên của ví đang kết nối.
+    const source = view === "member" ? walletMembers : members;
+    return source.filter((member) => {
+      const status = statusOf(member);
+      const matchesTab = tab === "all" || status === tab;
+      const matchesQuery =
+        !needle ||
+        String(member.id) === needle ||
+        String(member.id).includes(needle) ||
+        member.owner.toLowerCase().includes(needle.toLowerCase());
+      return matchesTab && matchesQuery;
+    });
+  }, [members, walletMembers, view, query, tab, statusOf]);
+  const selectedMembers = members.filter((member) => selected.includes(member.id));
+  const selectedFee = selectedMembers.reduce(
+    (sum, member) => sum + feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles),
+    BigInt(0),
+  );
+  const selectedPayable = selectedMembers.every(canPay);
+  // Trạng thái validator kế tiếp nếu thu lựa chọn hiện tại, để tính min-UTxO động.
+  const nextValidatorAda = validator ? validator.lovelace - selectedFee : BigInt(0);
+  // Min-UTxO của validator output sau khi thu lựa chọn hiện tại (datum lớn dần
+  // theo số thành viên) - phải đủ để duy trì continuing output.
+  const minimumContinuing = (() => {
+    if (!validator || !deployment || !coinsPerUtxoSize || !selectedMembers.length) {
+      return deployment?.reserve ?? BigInt(0);
+    }
+    const nextState = {
+      nextId: validator.state.nextId,
+      members: validator.state.members.map((member) => {
+        if (!selected.includes(member.id)) return member;
+        const fee = feeForCycle(deployment.baseFee, member.paidCycles);
+        return {
+          ...member,
+          balance: member.balance - fee,
+          paidCycles: member.paidCycles + 1,
+          nextChargeAt: now + deployment.cycleMs,
+        };
+      }),
+    };
+    const tokens = validator.utxo.output.amount.filter((asset) => asset.unit !== "lovelace");
+    const minimum = getUtxoMinLovelace(
+      {
+        address: deployment.validatorAddress,
+        amount: [lovelaceAsset(nextValidatorAda), ...tokens],
+        plutusData: serializeData(encodeVaultState(nextState), "JSON"),
+      },
+      coinsPerUtxoSize,
+    );
+    return minimum > deployment.reserve ? minimum : deployment.reserve;
+  })();
+  const validatorCoversFee = validator !== null && nextValidatorAda >= minimumContinuing;
+
   const providerKey = useMemo(() => {
     try {
       return getProviderKeyHash();
@@ -109,7 +212,6 @@ export default function PoolApp() {
       return undefined;
     }
   }, []);
-  // Ví đang kết nối có phải ví provider đã cấu hình không.
   const isProvider = useMemo(() => {
     if (!walletAddress || !providerKey) return false;
     try {
@@ -118,11 +220,13 @@ export default function PoolApp() {
       return false;
     }
   }, [walletAddress, providerKey]);
+
   async function connect(id: string) {
     try {
       const instance = await BrowserWallet.enable(id);
       setWallet(instance);
       setWalletAddress(await instance.getChangeAddress());
+      await syncWalletUnits(instance);
       setWalletMenu(false);
       setNotice({ kind: "ok", text: "Ví đã kết nối." });
     } catch (error) {
@@ -137,7 +241,7 @@ export default function PoolApp() {
         const info = await provider.fetchTxInfo(tx);
         if (info.block) return true;
       } catch {
-        // TX có thể còn trong mempool.
+        // TX có thể còn trong memvalidator.
       }
       await new Promise((resolve) => setTimeout(resolve, 4000));
     }
@@ -145,6 +249,7 @@ export default function PoolApp() {
   }
 
   async function runTx(label: string, action: () => Promise<string>) {
+    if (busy) return;
     setBusy(label);
     setNotice({ kind: "info", text: `${label}: chờ ví ký…` });
     try {
@@ -159,6 +264,7 @@ export default function PoolApp() {
           : `${label}: chưa thấy trên chain (${short(tx, 10)})`,
       });
       await refresh();
+      await syncWalletUnits(wallet);
     } catch (error) {
       setNotice({ kind: "err", text: `${label}: ${messageOf(error)}` });
     } finally {
@@ -174,14 +280,12 @@ export default function PoolApp() {
     );
   }
 
-  const selectedMembers = members.filter((member) => selected.includes(member.id));
-  const selectedFee = selectedMembers.reduce(
-    (sum, member) => sum + feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles),
-    BigInt(0),
-  );
-  const selectedPayable = selectedMembers.every(canPay);
-  const poolCoversFee =
-    pool !== null && pool.lovelace - selectedFee >= (deployment?.reserve ?? BigInt(0));
+  const tabCounts = {
+    all: members.length,
+    active: members.filter((member) => statusOf(member) === "active").length,
+    due: members.filter((member) => statusOf(member) === "due").length,
+    insufficient: members.filter((member) => statusOf(member) === "insufficient").length,
+  };
 
   return (
     <div className="shell">
@@ -189,8 +293,8 @@ export default function PoolApp() {
         <div className="wordmark">
           <span className="wordmark-mark" aria-hidden="true">₳</span>
           <span>
-            <b>PoolVault</b>
-            <small>web3 subscription vault · pooled state</small>
+            <b>Vault Validator</b>
+            <small>web3 subscription vault · on-chain state</small>
           </span>
         </div>
         <div className="masthead-actions">
@@ -224,28 +328,43 @@ export default function PoolApp() {
 
       <section className="hero">
         <p className="eyebrow"><span /> ONE UTxO · MANY MEMBERS</p>
-        <h1>Subscription pool</h1>
+        <h1>Subscription vault</h1>
         <p className="hero-copy">
           Toàn bộ thành viên nằm trong một UTxO trạng thái. Thu phí 15 gói chỉ tốn một
           lần chạy script, không cần withdraw-zero.
         </p>
       </section>
 
+      <nav className="view-switch" aria-label="Chế độ xem">
+        <button
+          className={view === "member" ? "selected" : ""}
+          onClick={() => setView("member")}
+        >
+          Cổng khách hàng
+        </button>
+        <button
+          className={view === "provider" ? "selected" : ""}
+          onClick={() => setView("provider")}
+        >
+          Bảng điều khiển provider
+        </button>
+      </nav>
+
       <section className="strip">
         <article className="tile">
-          <span className="tile-label">Pool ADA</span>
-          <b className="tile-value">{pool ? formatAda(pool.lovelace) : "—"}</b>
-          <span className="tile-note">ADA giữ trong pool</span>
+          <span className="tile-label">Validator ADA</span>
+          <b className="tile-value">{validator ? formatAda(validator.lovelace) : "—"}</b>
+          <span className="tile-note">ADA giữ trong validator</span>
         </article>
         <article className="tile">
           <span className="tile-label">Thành viên</span>
-          <b className="tile-value">{pool ? members.length : "—"}</b>
-          <span className="tile-note">next id #{pool?.state.nextId ?? "—"}</span>
+          <b className="tile-value">{validator ? members.length : "—"}</b>
+          <span className="tile-note">next id #{validator?.state.nextId ?? "—"}</span>
         </article>
         <article className="tile">
-          <span className="tile-label">Đến hạn</span>
-          <b className="tile-value accent">{pool ? dueMembers.length : "—"}</b>
-          <span className="tile-note">có thể thu ngay</span>
+          <span className="tile-label">Đến hạn thu được</span>
+          <b className="tile-value accent">{validator ? chargeableDue.length : "—"}</b>
+          <span className="tile-note">{validator ? `${tabCounts.insufficient} thiếu số dư` : "có thể thu ngay"}</span>
         </article>
         <article className="tile">
           <span className="tile-label">Phí batch 3 gói</span>
@@ -261,14 +380,51 @@ export default function PoolApp() {
         </div>
       )}
 
+      {view === "member" && walletMembers.length > 0 && (
+        <section className="cards">
+          {walletMembers.map((member) => (
+            <article key={member.id} className={`member-card tier-edge-${tierForCycles(member.paidCycles).toLowerCase()}`}>
+              <header>
+                <span className="card-label">CIP-68 MEMBERSHIP</span>
+                <span className={`tier tier-${tierForCycles(member.paidCycles).toLowerCase()}`}>
+                  {tierForCycles(member.paidCycles)}
+                </span>
+              </header>
+              <b className="card-id">Member #{member.id}</b>
+              <div className="card-stats">
+                <span>
+                  <small>Số dư</small>
+                  {formatAda(member.balance)} ADA
+                </span>
+                <span>
+                  <small>Kỳ đã trả</small>
+                  {member.paidCycles}
+                </span>
+                <span>
+                  <small>Phí kỳ tới</small>
+                  {formatAda(feeForCycle(deployment?.baseFee ?? BigInt(0), member.paidCycles))} ADA
+                </span>
+              </div>
+              <footer>
+                <span className="card-countdown">
+                  {member.nextChargeAt > now ? "Thu tiếp sau" : "Đã đến hạn"} {countdown(member.nextChargeAt, now)}
+                </span>
+                <span className="mono">{short(member.owner, 5)}</span>
+              </footer>
+            </article>
+          ))}
+        </section>
+      )}
+
       <section className="grid">
+        {view === "provider" && (
         <article className="panel">
           <header className="panel-head">
             <h2>Thu phí theo lô</h2>
             <span className="badge">{chargeableDue.length}/{dueMembers.length} thu được</span>
           </header>
           <p className="panel-copy">
-            Chọn các thành viên đến hạn. Một giao dịch xử lý tất cả, pool chỉ có một
+            Chọn các thành viên đến hạn. Một giao dịch xử lý tất cả, validator chỉ có một
             input/output.
           </p>
           <div className="due-list">
@@ -296,7 +452,7 @@ export default function PoolApp() {
           <footer className="panel-foot">
             <span>
               Tổng phí: <b>{formatAda(selectedFee)} ADA</b>
-              {!poolCoversFee && <span className="foot-warn"> · pool không đủ ADA</span>}
+              {!validatorCoversFee && <span className="foot-warn"> · validator không đủ ADA</span>}
               {selected.length > 0 && !selectedPayable && (
                 <span className="foot-warn"> · có thành viên thiếu số dư</span>
               )}
@@ -304,7 +460,7 @@ export default function PoolApp() {
             <button
               className="btn btn-primary"
               disabled={
-                !wallet || !selected.length || busy !== null || !selectedPayable || !poolCoversFee
+                !wallet || !selected.length || busy !== null || !selectedPayable || !validatorCoversFee
               }
               onClick={() =>
                 void runTx(`Thu phí ${selected.length} thành viên`, () =>
@@ -312,22 +468,23 @@ export default function PoolApp() {
                 )
               }
             >
-              {busy === `Thu phí ${selected.length} thành viên` ? "Đang xử lý…" : `Charge ${selected.length || ""}`}
+              Charge {selected.length || ""}
             </button>
           </footer>
         </article>
+        )}
 
         <article className="panel">
           <header className="panel-head">
             <h2>Đăng ký thành viên</h2>
-            <span className="badge">#{pool?.state.nextId ?? "?"}</span>
+            <span className="badge">#{validator?.state.nextId ?? "?"}</span>
           </header>
           <p className="panel-copy">
-            Nạp ADA vào pool làm số dư ban đầu; nhận thẻ user CIP-68 #222; phí kỳ đầu
+            Nạp ADA vào validator làm số dư ban đầu; nhận thẻ user CIP-68 #222; phí kỳ đầu
             trả provider.
           </p>
           <label className="field">
-            <span>Nạp vào pool (ADA)</span>
+            <span>Nạp vào validator (ADA)</span>
             <input
               inputMode="decimal"
               value={deposit}
@@ -349,12 +506,41 @@ export default function PoolApp() {
       </section>
 
       <section className="panel table-panel">
-        <header className="panel-head">
-          <h2>Thành viên</h2>
+        <header className="panel-head table-head">
+          <h2>{view === "member" ? "Thẻ hội viên của bạn" : "Danh sách thuê bao"}</h2>
+          {view === "provider" && (
+            <input
+              className="search-input"
+              placeholder="Tìm theo Member # hoặc owner…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
           <button className="btn btn-quiet" onClick={() => void refresh()} disabled={loading}>
             {loading ? "Đang tải…" : "Làm mới"}
           </button>
         </header>
+        {view === "provider" && (
+        <div className="tabs">
+          {(
+            [
+              ["all", "Tất cả"],
+              ["active", "Còn hạn"],
+              ["due", "Đến hạn · đủ số dư"],
+              ["insufficient", "Đến hạn · thiếu số dư"],
+            ] as Array<[typeof tab, string]>
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              className={`tab ${tab === value ? "selected" : ""}`}
+              onClick={() => setTab(value)}
+            >
+              {label}
+              <span>{tabCounts[value]}</span>
+            </button>
+          ))}
+        </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -372,21 +558,22 @@ export default function PoolApp() {
               </tr>
             </thead>
             <tbody>
-              {members.length === 0 && (
+              {filteredMembers.length === 0 && (
                 <tr>
                   <td colSpan={8} className="empty">
-                    {pool ? "Pool chưa có thành viên." : "Pool chưa khởi tạo."}
+                    {validator ? "Không có thành viên khớp bộ lọc." : "Validator chưa khởi tạo."}
                   </td>
                 </tr>
               )}
-              {members.map((member) => (
+              {filteredMembers.map((member) => (
                 <MemberRow
                   key={member.id}
                   member={member}
+                  status={statusOf(member)}
                   now={now}
-                  baseFee={deployment?.baseFee ?? BigInt(0)}
                   busy={busy !== null}
                   walletReady={Boolean(wallet)}
+                  holdsCard={walletMembers.some((item) => item.id === member.id)}
                   topUpValue={topUpInputs[member.id] ?? "5"}
                   onTopUpChange={(value) =>
                     setTopUpInputs((current) => ({ ...current, [member.id]: value }))
@@ -401,6 +588,9 @@ export default function PoolApp() {
                       cancel(wallet!, member.id),
                     )
                   }
+                  onCharge={() =>
+                    void runTx(`Thu phí #${member.id}`, () => charge(wallet!, [member.id]))
+                  }
                 />
               ))}
             </tbody>
@@ -408,23 +598,24 @@ export default function PoolApp() {
         </div>
       </section>
 
+      {view === "provider" && (
       <section className="panel ops-panel">
         <header className="panel-head">
           <h2>Vận hành deployment</h2>
           {deployment && <span className="mono">{short(deployment.scriptHash, 10)}</span>}
         </header>
         <p className="panel-copy">
-          Khởi tạo pool một lần bằng seed UTxO, và đăng ký CIP-33 reference script để
+          Khởi tạo validator một lần bằng seed UTxO, và đăng ký CIP-33 reference script để
           giảm phí witness.
         </p>
         <div className="ops-actions">
-          {!pool && (
+          {!validator && (
             <button
               className="btn btn-primary"
               disabled={!wallet || busy !== null}
-              onClick={() => void runTx("Khởi tạo pool", () => initializePool(wallet!))}
+              onClick={() => void runTx("Khởi tạo validator", () => initializeValidator(wallet!))}
             >
-              Khởi tạo pool
+              Khởi tạo validator
             </button>
           )}
           <button
@@ -441,6 +632,7 @@ export default function PoolApp() {
           </span>
         </div>
       </section>
+      )}
 
       {log.length > 0 && (
         <section className="activity">
@@ -465,8 +657,8 @@ export default function PoolApp() {
       )}
 
       <footer className="footer">
-        <span>Pooled state machine · Aiken V3 · MeshJS</span>
-        <span className="mono">{deployment?.poolAddress ? short(deployment.poolAddress, 12) : ""}</span>
+        <span>Validator state machine · Aiken V3 · MeshJS</span>
+        <span className="mono">{deployment?.validatorAddress ? short(deployment.validatorAddress, 12) : ""}</span>
       </footer>
     </div>
   );
@@ -474,26 +666,31 @@ export default function PoolApp() {
 
 function MemberRow({
   member,
+  status,
   now,
-  baseFee,
   busy,
   walletReady,
+  holdsCard,
   topUpValue,
   onTopUpChange,
   onTopUp,
   onCancel,
+  onCharge,
 }: {
   member: MemberState;
+  status: MemberStatus;
   now: number;
-  baseFee: bigint;
   busy: boolean;
   walletReady: boolean;
+  holdsCard: boolean;
   topUpValue: string;
   onTopUpChange: (value: string) => void;
   onTopUp: () => void;
   onCancel: () => void;
+  onCharge: () => void;
 }) {
-  const due = member.nextChargeAt <= now;
+  const label =
+    status === "active" ? "còn hạn" : status === "due" ? "đến hạn" : "thiếu số dư";
   return (
     <tr>
       <td className="mono">#{member.id}</td>
@@ -505,23 +702,22 @@ function MemberRow({
           {tierForCycles(member.paidCycles)}
         </span>
       </td>
-      <td className="when">{formatWhen(member.nextChargeAt)}</td>
+      <td className="when">
+        {formatWhen(member.nextChargeAt)}
+        {status !== "active" && <small className="countdown-note"> ({countdown(member.nextChargeAt, now)} trước)</small>}
+      </td>
       <td>
-        <span
-          className={`status ${due && member.balance >= feeForCycle(baseFee, member.paidCycles) ? "due" : due ? "insufficient" : "active"}`}
-        >
-          {due
-            ? member.balance >= feeForCycle(baseFee, member.paidCycles)
-              ? "đến hạn"
-              : "thiếu số dư"
-            : "đang chạy"}
+        <span className={`status ${status === "active" ? "active" : status === "due" ? "due" : "insufficient"}`}>
+          {label}
         </span>
-        <small className="fee-note">
-          phí {formatAda(feeForCycle(baseFee, member.paidCycles))} ADA
-        </small>
       </td>
       <td>
         <div className="row-actions">
+          {status === "due" && (
+            <button className="btn btn-mini charge" disabled={!walletReady || busy} onClick={onCharge}>
+              Thu
+            </button>
+          )}
           <input
             className="mini-input"
             inputMode="decimal"
@@ -532,7 +728,12 @@ function MemberRow({
           <button className="btn btn-mini" disabled={!walletReady || busy} onClick={onTopUp}>
             Nạp
           </button>
-          <button className="btn btn-mini danger" disabled={!walletReady || busy} onClick={onCancel}>
+          <button
+            className="btn btn-mini danger"
+            disabled={!walletReady || busy || !holdsCard}
+            title={holdsCard ? undefined : "Ví không giữ thẻ 222 của thành viên này"}
+            onClick={onCancel}
+          >
             Hủy
           </button>
         </div>

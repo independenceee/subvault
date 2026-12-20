@@ -1,5 +1,5 @@
-import PoolApp from "../components/pool-app";
+import ValidatorApp from "../components/validator-app";
 
 export default function Home() {
-  return <PoolApp />;
+  return <ValidatorApp />;
 }

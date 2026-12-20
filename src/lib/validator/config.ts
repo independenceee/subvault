@@ -9,8 +9,8 @@ import { BlockfrostProvider } from "@meshsdk/provider";
 
 // Mạng Preprod.
 const NETWORK_ID = 0;
-// Tên pool NFT ("Pool") dùng đánh dấu UTxO trạng thái duy nhất.
-export const POOL_NFT_NAME = "506f6f6c";
+// Tên validator NFT ("Vault") dùng đánh dấu UTxO trạng thái duy nhất.
+export const VAULT_NFT_NAME = "5661756c74";
 // Tiền tố CIP-68.
 export const CIP68_100_PREFIX = "000643b0";
 export const CIP68_222_PREFIX = "000de140";
@@ -23,13 +23,13 @@ export const MAX_VALIDITY_WINDOW_MS = 120_000;
 
 export type OutputReference = { txHash: string; outputIndex: number };
 
-export type PoolDeployment = {
+export type ValidatorDeployment = {
   providerAddress: string;
   seed: OutputReference;
   script: PlutusScript;
   scriptHash: string;
-  poolAddress: string;
-  poolNftUnit: string;
+  validatorAddress: string;
+  validatorNftUnit: string;
   reference?: OutputReference;
   baseFee: bigint;
   cycleMs: number;
@@ -40,7 +40,7 @@ type BlueprintValidator = { title: string; compiledCode: string };
 type Blueprint = { validators: BlueprintValidator[] };
 
 let provider: BlockfrostProvider | undefined;
-let deployment: PoolDeployment | undefined;
+let deployment: ValidatorDeployment | undefined;
 
 // Provider đọc chain: ưu tiên Demeter Blockfrost port, sau đó Blockfrost.io.
 export function getProvider(): BlockfrostProvider {
@@ -93,15 +93,15 @@ async function loadBlueprint(): Promise<Blueprint> {
   const blueprint = await import("../../../public/contracts/plutus.json");
   const validators = blueprint.default?.validators ?? blueprint.validators;
   if (!Array.isArray(validators)) {
-    throw new Error("The Aiken blueprint is missing. Run `aiken build` in pool/.");
+    throw new Error("The Aiken blueprint is missing. Run `aiken build` in validator/.");
   }
   return { validators };
 }
 
-// Deployment của pooled design: một script duy nhất vừa là địa chỉ pool vừa
-// là mint policy của pool NFT và cặp CIP-68. Script hash phụ thuộc seed UTxO
+// Deployment: một script duy nhất vừa là địa chỉ validator vừa
+// là mint policy của validator NFT và cặp CIP-68. Script hash phụ thuộc seed UTxO
 // (one-shot) và provider address.
-export async function getDeployment(): Promise<PoolDeployment> {
+export async function getDeployment(): Promise<ValidatorDeployment> {
   if (deployment) return deployment;
   const providerAddress = requiredEnv("APP_WALLET_ADDRESS");
   const providerKeyHash = deserializeAddress(providerAddress).pubKeyHash;
@@ -110,20 +110,20 @@ export async function getDeployment(): Promise<PoolDeployment> {
   }
   // Seed có thể được cấu hình qua biến public để browser tính cùng deployment.
   const seedRaw =
-    process.env.NEXT_PUBLIC_POOL_SEED_UTXO?.trim() ||
-    process.env.POOL_SEED_UTXO?.trim();
-  if (!seedRaw) throw new Error("Missing POOL_SEED_UTXO.");
-  const seed = parseOutputReference(seedRaw, "POOL_SEED_UTXO");
+    process.env.NEXT_PUBLIC_VALIDATOR_SEED_UTXO?.trim() ||
+    process.env.VALIDATOR_SEED_UTXO?.trim();
+  if (!seedRaw) throw new Error("Missing VALIDATOR_SEED_UTXO.");
+  const seed = parseOutputReference(seedRaw, "VALIDATOR_SEED_UTXO");
   const blueprint = await loadBlueprint();
   const validator = blueprint.validators.find((item) =>
-    item.title.endsWith(".pool.spend"),
+    item.title.endsWith(".vault_validator.spend"),
   );
   if (!validator?.compiledCode) {
-    throw new Error("The Aiken blueprint is missing pool.pool.spend.");
+    throw new Error("The Aiken blueprint is missing vault_validator.vault_validator.spend.");
   }
-  const baseFee = BigInt(process.env.POOL_BASE_FEE?.trim() || DEFAULT_BASE_FEE.toString());
-  const cycleMs = Number(process.env.POOL_CYCLE_MS?.trim() || DEFAULT_CYCLE_MS);
-  const reserve = BigInt(process.env.POOL_RESERVE?.trim() || DEFAULT_RESERVE.toString());
+  const baseFee = BigInt(process.env.VALIDATOR_BASE_FEE?.trim() || DEFAULT_BASE_FEE.toString());
+  const cycleMs = Number(process.env.VALIDATOR_CYCLE_MS?.trim() || DEFAULT_CYCLE_MS);
+  const reserve = BigInt(process.env.VALIDATOR_RESERVE?.trim() || DEFAULT_RESERVE.toString());
   const code = applyParamsToScript(
     validator.compiledCode,
     [
@@ -141,11 +141,11 @@ export async function getDeployment(): Promise<PoolDeployment> {
     seed,
     script,
     scriptHash,
-    poolAddress: serializePlutusScript(script, undefined, NETWORK_ID).address,
-    poolNftUnit: scriptHash + POOL_NFT_NAME,
+    validatorAddress: serializePlutusScript(script, undefined, NETWORK_ID).address,
+    validatorNftUnit: scriptHash + VAULT_NFT_NAME,
     reference: optionalOutputReference(
-      "NEXT_PUBLIC_POOL_REFERENCE_UTXO",
-      "POOL_REFERENCE_UTXO",
+      "NEXT_PUBLIC_VALIDATOR_REFERENCE_UTXO",
+      "VALIDATOR_REFERENCE_UTXO",
     ),
     baseFee,
     cycleMs,

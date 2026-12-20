@@ -6,7 +6,7 @@ import {
   getProvider,
 } from "./config";
 
-// Trạng thái một thành viên, giải mã từ datum của pool.
+// Trạng thái một thành viên, giải mã từ datum của validator.
 export type MemberState = {
   id: number;
   owner: string;
@@ -15,14 +15,14 @@ export type MemberState = {
   nextChargeAt: number;
 };
 
-// Trạng thái pool: bộ đếm id và danh sách thành viên (tăng dần theo id).
-export type PoolState = {
+// Trạng thái validator: bộ đếm id và danh sách thành viên (tăng dần theo id).
+export type VaultState = {
   nextId: number;
   members: MemberState[];
 };
 
-export type PoolRecord = {
-  state: PoolState;
+export type ValidatorRecord = {
+  state: VaultState;
   utxo: UTxO;
   lovelace: bigint;
 };
@@ -37,23 +37,23 @@ type DataJson = {
 
 function asRecord(value: unknown): DataJson {
   if (!value || typeof value !== "object") {
-    throw new Error("Pool datum is not valid Plutus Data.");
+    throw new Error("Validator datum is not valid Plutus Data.");
   }
   return value as DataJson;
 }
 
 function asInteger(value: unknown, field: string): number {
   const record = asRecord(value);
-  if (record.int === undefined) throw new Error(`Pool datum is missing ${field}.`);
+  if (record.int === undefined) throw new Error(`Validator datum is missing ${field}.`);
   const parsed = Number(record.int);
-  if (!Number.isSafeInteger(parsed)) throw new Error(`Pool datum has invalid ${field}.`);
+  if (!Number.isSafeInteger(parsed)) throw new Error(`Validator datum has invalid ${field}.`);
   return parsed;
 }
 
 function asBytes(value: unknown, field: string): string {
   const record = asRecord(value);
   if (!record.bytes || !/^(?:[0-9a-f]{2})*$/i.test(record.bytes)) {
-    throw new Error(`Pool datum has invalid ${field}.`);
+    throw new Error(`Validator datum has invalid ${field}.`);
   }
   return record.bytes.toLowerCase();
 }
@@ -62,14 +62,14 @@ function asConstructor(value: unknown, expected: number, field: string): DataJso
   const record = asRecord(value);
   const constructor = Object.getOwnPropertyDescriptor(record, "constructor")?.value;
   if (Number(constructor) !== expected || !Array.isArray(record.fields)) {
-    throw new Error(`Pool datum has an invalid ${field}.`);
+    throw new Error(`Validator datum has an invalid ${field}.`);
   }
   return record;
 }
 
-// Giải mã PoolState { next_id, members } từ JSON Data của Mesh.
-export function decodePoolState(datum: unknown): PoolState {
-  const state = asConstructor(datum, 0, "PoolState");
+// Giải mã VaultState { next_id, members } từ JSON Data của Mesh.
+export function decodeVaultState(datum: unknown): VaultState {
+  const state = asConstructor(datum, 0, "VaultState");
   const nextId = asInteger(state.fields?.[0], "next_id");
   const membersField = asRecord(state.fields?.[1]);
   // Mesh có thể biểu diễn list là mảng trần hoặc { list: [...] } tùy chiều
@@ -77,11 +77,11 @@ export function decodePoolState(datum: unknown): PoolState {
   const membersData = Array.isArray(state.fields?.[1])
     ? (state.fields?.[1] as unknown[])
     : membersField.list;
-  if (!Array.isArray(membersData)) throw new Error("Pool datum has invalid members.");
+  if (!Array.isArray(membersData)) throw new Error("Validator datum has invalid members.");
   const members = membersData.map((item) => {
     const member = asConstructor(item, 0, "Member");
     const fields = member.fields ?? [];
-    if (fields.length !== 5) throw new Error("Pool datum Member must have 5 fields.");
+    if (fields.length !== 5) throw new Error("Validator datum Member must have 5 fields.");
     return {
       id: asInteger(fields[0], "id"),
       owner: asBytes(fields[1], "owner"),
@@ -93,8 +93,8 @@ export function decodePoolState(datum: unknown): PoolState {
   return { nextId, members };
 }
 
-// Mã hoá PoolState thành JSON Data để đưa vào datum inline.
-export function encodePoolState(state: PoolState): object {
+// Mã hoá VaultState thành JSON Data để đưa vào datum inline.
+export function encodeVaultState(state: VaultState): object {
   return {
     constructor: 0,
     fields: [
@@ -133,13 +133,13 @@ export function unitBalance(utxo: UTxO, unit: string): bigint {
   return BigInt(utxo.output.amount.find((asset) => asset.unit === unit)?.quantity ?? "0");
 }
 
-// Lấy UTxO pool hiện tại (giữ pool NFT).
-export async function fetchPool(): Promise<PoolRecord | undefined> {
+// Lấy UTxO validator hiện tại (giữ pool NFT).
+export async function fetchValidator(): Promise<ValidatorRecord | undefined> {
   const deployment = await getDeployment();
-  const utxos = await getProvider().fetchAddressUTxOs(deployment.poolAddress);
-  const utxo = utxos.find((item) => unitBalance(item, deployment.poolNftUnit) === BigInt(1));
+  const utxos = await getProvider().fetchAddressUTxOs(deployment.validatorAddress);
+  const utxo = utxos.find((item) => unitBalance(item, deployment.validatorNftUnit) === BigInt(1));
   if (!utxo) return undefined;
   if (!utxo.output.plutusData) throw new Error("Pool UTxO is missing its inline datum.");
-  const state = decodePoolState(deserializeDatum(utxo.output.plutusData));
+  const state = decodeVaultState(deserializeDatum(utxo.output.plutusData));
   return { state, utxo, lovelace: BigInt(utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0") };
 }
