@@ -2,7 +2,11 @@
 
 A decentralized subscription management platform on **Cardano Preprod**, implemented with Aiken smart contracts (Plutus V3), MeshJS off-chain logic, and a Next.js frontend. The project features a novel **pooled state machine** architecture where all members share a single UTxO state, diverging from the conventional per-vault model.
 
-<img src="public/logo.svg" alt="Web3 Subscription Vault Logo" align="center" width="120" style="margin: 2rem 0; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));"/>
+<div align="center">
+  <img src="public/logo.svg" alt="Web3 Subscription Vault" width="130" style="filter: drop-shadow(0 8px 24px rgba(0,0,0,0.25)); border-radius: 12px; margin: 2rem 0;"/>
+</div>
+
+*Pooled state machine • Aiken v1.1.24 • MeshJS v2.0.1 • Next.js v16.5.1 • Cardano Preprod*
 
 ---
 
