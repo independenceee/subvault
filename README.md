@@ -1,8 +1,8 @@
 # Web3 Subscription Vault
 
-<center>
-<img src="public/logo.svg" alt="Web3 Subscription Vault Logo" width="120"/>
-</center>
+<div align="center">
+<img src="public/logo.svg" alt="Web3 Subscription Vault Logo" width="120" style="max-height: 120px; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));"/>
+</div>
 
 A decentralized subscription management application on **Cardano Preprod** using Aiken smart contracts (Plutus V3), MeshJS off-chain, and a Next.js frontend. Featuring a **pooled state machine** design where all members share a single UTxO state, different from the per-vault model.
 
