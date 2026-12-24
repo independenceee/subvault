@@ -1,88 +1,92 @@
 # Web3 Subscription Vault
 
-Ứng dụng quản lý đăng ký (subscription) theo chu kỳ trên **Cardano Preprod**: smart contract **Aiken (Plutus V3)**, off-chain **MeshJS**, giao diện **Next.js**. Thiết kế on-chain là **pooled state machine**: toàn bộ thành viên nằm trong **một UTxO trạng thái duy nhất**, khác với mô hình mỗi thành viên một vault UTxO.
+<center>
+<img src="public/logo.svg" alt="Web3 Subscription Vault Logo" width="120"/>
+</center>
+
+A decentralized subscription management application on **Cardano Preprod** using Aiken smart contracts (Plutus V3), MeshJS off-chain, and a Next.js frontend. Featuring a **pooled state machine** design where all members share a single UTxO state, different from the per-vault model.
 
 ---
 
-## 1. Điểm khác biệt cốt lõi
+## 🌟 Core Differentiators
 
-| | Sharded per-vault | **Pooled (repo này)** |
+| | Sharded per-vault | **Pooled (this repo)** |
 | --- | --- | --- |
-| Trạng thái | Mỗi thành viên một vault UTxO | Một UTxO pool chứa danh sách thành viên trong datum |
-| Thu N gói cùng lúc | N vault input + withdraw-zero để chống double satisfaction | 1 input + 1 output + **1 lần chạy script** |
-| Script | Nhiều validator theo entrypoint | **1 script** vừa là địa chỉ spend, mint policy pool NFT và cặp CIP-68 |
-| Parallelism | Cao (song song theo vault) | Thấp (serialize qua một UTxO) |
-| Chi phí batch | Tăng theo N input | Tăng theo kích thước datum, không theo N input |
+| **State** | Each member has their own vault UTxO | One pool UTxO containing all members in datum |
+| **Concurrent Processing** | N vault inputs + withdraw-zero to prevent double satisfaction | 1 input + 1 output + **1 script execution** |
+| **Smart Contract** | Multiple validators per entrypoint | **1 script** that is both spend address, mint policy pool NFT, and CIP-68 pair |
+| **Parallelism** | High (parallel per vault) | Low (serialize through single UTxO) |
+| **Batch Costs** | Increases with N inputs | Increases with datum size, **not** with N input |
 
-## 2. Thành phần
+## 🏗️ Architecture
 
 ```text
 .
-├ pool/                 # dự án Aiken
-│   ├ lib/common/       # types.ak (Member/VaultState/redeemer), rules.ak
+├ pool/                    # Aiken project
+│   ├ lib/common/          # types.ak (Member/VaultState/redeemer), rules.ak
 │   ├ validators/
-│   │   ├ pool.ak       # spend + mint
-│   │   └ tests/        # 29 unit + 3 property test, gồm case tấn công
-│   ├ cli.ts            # CLI thao tác thật trên Preprod
+│   │   ├ pool.ak          # spend + mint validator
+│   │   └ tests/           # 29 unit + 3 property tests, including attack cases
+│   ├ cli.ts               # CLI operations on Preprod
 │   └ plutus.json
 ├ public/contracts/plutus.json
 ├ src/
-│   ├ app/              # Next.js App Router + API xác minh giao dịch
-│   ├ components/pool-app.tsx  # giao diện web
-│   └ lib/pool/         # config (deployment), state (datum), transactions
+│   ├ app/                 # Next.js App Router + API transaction verification
+│   ├ components/pool-app.tsx  # Web UI
+│   └ lib/pool/            # config (deployment), state (datum), transactions
 └ scripts/sync-blueprint.ts
 ```
 
-## 3. Thiết kế on-chain
+## 📜 On-Chain Design
 
-Xem chi tiết trong code `pool/validators/pool.ak` (comment đầy đủ). Tóm tắt:
+Details in `pool/validators/pool.ak` (fully commented). Summary:
 
-- **Pool NFT + seed one-shot**: pool UTxO được nhận diện bằng NFT duy nhất mint từ seed UTxO tham số; UTxO rác gửi tới địa chỉ không thể làm hỏng thao tác.
-- **Datum**: `VaultState { next_id, members: List<Member> }`, `Member { id, owner, balance, paid_cycles, next_charge_at }` sắp xếp theo id.
-- **Subscribe**: thêm member, nạp ADA chính là số dư ban đầu, mint cặp CIP-68 `#100`/`#222` (`Member #<id>`), gửi thẻ `#222` cho owner, owner ký, provider nhận ≥ phí gốc.
-- **Charge**: một lần chạy script thu N thành viên; id tăng nghiêm ngặt; mỗi thành viên phải đến hạn; pool giảm đúng tổng phí; provider ký và nhận đủ.
-- **TopUp**: ADA vào pool chính là phần tăng số dư.
-- **Cancel**: owner ký, xoá member, hoàn tiền, burn đúng cặp token.
-- Validity window tối đa 2 phút (lower inclusive, upper exclusive); phí theo hạng: kỳ 1–2 gốc, kỳ 3–5 −10%, từ kỳ 6 −20%.
+- **Pool NFT + one-shot seed**: Pool UTxO identified by a unique NFT minted from seed UTxO parameters; junk UTxO sent to unspendable address to prevent operation corruption.
+- **Datum**: `VaultState { next_id, members: List<Member> }`, `Member { id, owner, balance, paid_cycles, next_charge_at }` sorted by id.
+- **Subscribe**: Add member, deposit ADA as initial balance, mint CIP-68 pair `#100`/`#222` (`Member #<id>`), send token `#222` to owner, owner signs, provider receives ≥ original fee.
+- **Charge**: Run script once for N members; strict id increment; each member must be at their due date; pool deducts exact total fee; provider signs and receives full fee.
+- **TopUp**: Depositing ADA into pool increases total balance.
+- **Cancel**: Owner signs, removes member, refunds, burns correct pair.
+- **Maximum validity window**: 2 minutes (lower inclusive, upper exclusive); fees by tier: tiers 1-2 original, tiers 3-5 -10%, from tier 6 -20%.
 
-## 4. Kết quả đo trên Preprod
+## 📊 Preprod Results
 
-| Giao dịch | TxHash | Fee (lovelace) | ExUnits (mem/cpu) | Size | Ghi chú |
-| --- | --- | ---: | ---: | ---: | --- |
-| Subscribe | `d88d1d19e78b9591290501e7b8ee68378ef73eaa1d21818e8e060b359e9d667c` | 336,443 | 600,464/196,900,269 | 966B | Đăng ký mới, nạp 12 ADA, phí kỳ 1 trả provider |
-| TopUp | `892cb08fa14bd8452c9237048a9519294ed3ce18bad9d1bb9d00b7563ec60c2b` | 322,979 | 473,142/155,987,715 | 891B | Nạp thêm 5 ADA, giữ nguyên thẻ 100 + trạng thái |
-| Charge đúng hạn | `1eea7f8f5eeb74a1d44e19644433fb61d9ccb68e9199c3ea348d40440fa6837b` | 334,277 | 579,539/198,251,486 | 942B | Thu đúng hạn, kỳ 1 → 2 |
-| Charge chạm mốc thăng hạng | `0070a6bccc7013a3b31cb430b51cd490f06368780fe3cec7c314723fe2d646c2` | 334,433 | 581,444/198,898,666 | 942B | Kỳ 2 → 3, chuyển Silver, phí 9 ADA |
-| Charge trễ | `4cb15abdd058fdf6200b3877d86da52a3cf4975a3e9d68e2988b3b9696447f57` | 341,306 | 629,377/215,579,159 | 1008B | Quá hạn 11 phút, chỉ thu đúng 1 kỳ |
-| Batch Collect | `14b5b4b0646de22094eea44bbabae5237cd0d782fdb120cebde71813a3893183` | 332,209 | 588,373/200,947,627 | 879B | Thu gộp chính xác 3 gói trong 1 giao dịch |
-| Cancel | `e5b0b9acc7a7c733061e70edeb79fc4f387dcf048c573bef3a58d251395a1deb` | 354,427 | 785,204/251,502,002 | 1043B | Hủy bằng thẻ 222, burn cặp, hoàn số dư |
+| Transaction | TxHash | Fee (lovelace) | ExUnits (mem/cpu) | Size | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Subscribe | `d88d1d19e78b9591290501e7b8ee68378ef73eaa1d21818e8e060b359e9d667c` | 336,443 | 600,464/196,900,269 | 966B | New registration, deposit 12 ADA, tier 1 fee to provider |
+| TopUp | `892cb08fa14bd8452c9237048a9519294ed3ce18bad9d1bb9d00b7563ec60c2b` | 322,979 | 473,142/155,987,715 | 891B | Deposit additional 5 ADA, keep card 100 + state |
+| Charge on time | `1eea7f8f5eeb74a1d44e19644433fb61d9ccb68e9199c3ea348d40440fa6837b` | 334,277 | 579,539/198,251,486 | 942B | Charge on time, tier 1 → 2 |
+| Charge at rank increase | `0070a6bccc7013a3b31cb430b51cd490f06368780fe3cec7c314723fe2d646c2` | 334,433 | 581,444/198,898,666 | 942B | Tier 2 → 3, switch to Silver, 9 ADA fee |
+| Charge delayed | `4cb15abdd058fdf6200b3877d86da52a3cf4975a3e9d68e2988b3b9696447f57` | 341,306 | 629,377/215,579,159 | 1008B | Delayed by 11 minutes, only charge correct tier |
+| Batch Collect | `14b5b4b0646de22094eea44bbabae5237cd0d782fdb120cebde71813a3893183` | 332,209 | 588,373/200,947,627 | 879B | Collect exactly 3 batches in 1 transaction |
+| Cancel | `e5b0b9acc7a7c733061e70edeb79fc4f387dcf048c573bef3a58d251395a1deb` | 354,427 | 785,204/251,502,002 | 1043B | Cancel with token #222, burn pair, refund balance |
 
-Batch 3 gói: **332.209 lovelace** (≈ 0,111 ADA/gói) chỉ với một redeemer duy nhất xử lý cả 3 vault. Mọi giao dịch đều đã xác nhận trên Preprod, kiểm tra tại `https://preprod.cexplorer.io/tx/<TxHash>`.
+**Batch 3 packages: 332,209 lovelace** (≈ 0.111 ADA/package) with a single redeemer processing all 3 vaults. All transactions confirmed on Preprod, view at `https://preprod.cexplorer.io/tx/<TxHash>`.
 
-## 5. Cài đặt và chạy
+## 🛠️ Installation & Running
 
-Yêu cầu: Bun, Aiken `v1.1.24` (máy test dùng v1.1.22 vẫn pass), ví CIP-30 trên Preprod.
+**Requirements**: Bun, Aiken `v1.1.24` (test machine uses v1.1.22 still passes), CIP-30 wallet on Preprod.
 
 ```bash
 bun install
-cp .env.example .env.local   # điền biến (xem bảng dưới)
-bun run contracts:build     # aiken build trong pool/ + sync blueprint
-bun run dev                 # http://localhost:3000
+cp .env.example .env.local     # fill in variables (see table below)
+bun run contracts:build        # aiken build in pool/ + sync blueprint
+bun run dev                    # http://localhost:3000
 ```
 
-Biến môi trường chính (`.env.example` liệt kê đủ):
+### Environment Variables (`.env.example` lists all):
 
-| Biến | Mô tả |
+| Variable | Description |
 | --- | --- |
-| `APP_WALLET_ADDRESS` / `NEXT_PUBLIC_APP_WALLET_ADDRESS` | Địa chỉ provider (ví nhận phí, ký charge). |
-| `VALIDATOR_SEED_UTXO` / `NEXT_PUBLIC_VALIDATOR_SEED_UTXO` | UTxO pure-ADA one-shot tham số hóa script. |
-| `VALIDATOR_REFERENCE_UTXO` / `NEXT_PUBLIC_VALIDATOR_REFERENCE_UTXO` | CIP-33 reference script (tạo bằng `deploy-ref`). |
-| `DEMETER_API_KEY` / `NEXT_PUBLIC_DEMETER_API_KEY` | Blockfrost port trên Demeter (hoặc `*_BLOCKFROST_*`). |
-| `APP_MNEMONIC` | Chỉ cho CLI/test trên testnet. |
+| `APP_WALLET_ADDRESS` / `NEXT_PUBLIC_APP_WALLET_ADDRESS` | Provider address (fee-receiving wallet, signs charge) |
+| `VALIDATOR_SEED_UTXO` / `NEXT_PUBLIC_VALIDATOR_SEED_UTXO` | Pure-ADA one-shot parameterized script UTxO |
+| `VALIDATOR_REFERENCE_UTXO` / `NEXT_PUBLIC_VALIDATOR_REFERENCE_UTXO` | CIP-33 reference script (create with `deploy-ref`) |
+| `DEMETER_API_KEY` / `NEXT_PUBLIC_DEMETER_API_KEY` | Blockfrost port on Demeter (or `*_BLOCKFROST_*`) |
+| `APP_MNEMONIC` | For CLI/test on testnet |
 
-Giao diện web: kết nối ví CIP-30 → xem pool và thành viên → subscribe/top-up/charge nhiều thành viên một lô/cancel → khởi tạo pool và deploy reference script ở mục vận hành.
+**Web UI**: Connect CIP-30 wallet → view pool and members → subscribe/top-up/charge multiple members in batch → initialize pool and deploy reference script in Operations section.
 
-CLI (cùng các thao tác, dùng mnemonic):
+**CLI** (same operations, uses mnemonic):
 
 ```bash
 bun run cli status
@@ -94,22 +98,45 @@ bun run cli topup 1 5
 bun run cli cancel 1
 ```
 
-## 6. Kiểm thử
+## 🧪 Testing
 
 ```bash
-bun run contracts:check   # aiken check: 32/32 test (29 unit + 3 property)
-bun run test              # jest: 8/8 test (datum encode/decode, phí theo hạng)
+bun run contracts:check    # aiken check: 32/32 tests (29 unit + 3 property)
+bun run test               # jest: 8/8 tests (datum encode/decode, tiered fees)
 bun run lint
 bun run build
 ```
 
-Các case tấn công trong contract test: charge sớm, trả thiếu (cả mức Silver), datum output bị sửa, id trùng, thiếu chữ ký provider, mint trong lúc batch, top-up không tăng ADA nhưng tăng số dư, cancel thiếu chữ ký chủ thẻ, thiếu burn, hoàn tiền thiếu, **cancel bằng thẻ 222 giả của thành viên khác**, cặp CIP-68 lệch tên, khởi tạo chưa tiêu seed. Ngoài ra có 3 property test (fuzz): phí luôn trong [80%, 100%] phí gốc và không tăng khi lên hạng; `valid_window` khớp định nghĩa biên; tên CIP-68 cùng hậu tố và khác id thì khác tên.
+### Attack Test Cases in Contract:
 
-## 7. Bảo mật và giới hạn
+- Charge too early, underpaid (even Silver tier)
+- Datum output modified but still passes
+- Duplicate IDs
+- Missing provider signature
+- Mint during batch
+- Top-up without ADA increase but balance increase
+- Cancel missing card owner signature
+- Missing burn
+- Incomplete refund
+- **Cancel with another member's fake token #222**
+- Mismatched CIP-68 pair names
+- Initialization without consuming seed
+- **Plus 3 property-based fuzz tests**: fees always in [80%, 100%] of original and don't increase on tier upgrade; `valid_window` matches defined bounds; CIP-68 names share suffix but differ by id
 
-- Charge chỉ hợp lệ khi provider ký và nhận đủ tổng phí tính từ toàn bộ thành viên bị thu trong cùng lần chạy script.
-- Datum output được so sánh trực tiếp với `VaultState` kỳ vọng, không thể sửa một trường mà vẫn qua.
-- Validator NFT duy nhất + seed one-shot chặn UTxO giả và khởi tạo lại.
-- Cancel ràng buộc ví đang giữ thẻ User NFT (222): chính chủ thẻ ký và nhận hoàn tiền.
-- Trạng thái động của thành viên nằm trong datum của validator (mô hình pooled), còn thẻ Reference NFT (100) được giữ trong validator UTxO cùng toàn bộ quỹ; metadata CIP-68 được suy ra từ datum này.
-- Giới hạn: mọi thao tác serialize qua một UTxO; datum lớn dần theo số thành viên (tx size chặn vài trăm thành viên). Chỉ hỗ trợ Preprod; không có backend database.
+## 🔒 Security & Limitations
+
+- Charge only valid when provider signs and receives total fee from all members charged in the same script run
+- Datum output compared directly expected `VaultState`, no field can be modified and still pass
+- Single validator NFT + one-shot seed prevents fake UTxO and re-initialization
+- Cancel enforced to card owner holding token #222: only owner signs and receives refund
+- Member dynamic state resides in validator datum (pooled model); Reference NFT token #100 held in validator UTxO with full quorum; CIP-68 metadata derived from this datum
+
+### Limitations:
+
+- All operations serialize through a single UTxO
+- Datum grows with number of members (tx size capped at a few hundred members)
+- Only supports Preprod; no backend database
+
+---
+
+Made with ❤️ for the Cardano ecosystem.
