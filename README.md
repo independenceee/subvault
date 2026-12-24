@@ -8,6 +8,32 @@ A decentralized subscription management application on **Cardano Preprod** using
 
 ---
 
+## 🛠️ Technologies
+
+| Category | Technology | Purpose |
+| --- | --- | --- |
+| **Smart Contract** | **Aiken** (v1.1.24) | Plutus V3 compiler, writes validator scripts in Haskell-like syntax |
+| | **Plutus** (v3) | Cardano's smart contract platform, on-chain logic |
+| | **CIP-68** | NFT policy for pool membership tokens |
+| | **CIP-30** | Wallet connection standard for Cardano |
+| | **CIP-33** | Reference script standard |
+| **Off-Chain** | **MeshJS** (v2.0.1) | Cardano SDK for transaction building and signing |
+| | **Bun** (v1.4.5) | JavaScript runtime, used for dev server and CLI |
+| | **TypeScript** | Type-safe codebase |
+| **Frontend** | **Next.js** (v16.5.1) | React framework with App Router |
+| | **React** (v19.3.1) | UI library |
+| | **Tailwind CSS** (v4.3.3) | Utility-first styling |
+| | **shadcn/ui** components | Modern UI components |
+| **DevOps** | **Jest** (v30.5.2) | Unit & property-based testing |
+| | **ESLint** (v10) | Code linting |
+| | **Vercel** | Deployment platform |
+| **CLI** | **Aikup** (v0.0.11) | Aiken contract deployment tool |
+| | **Bun CLI** | Custom CLI operations (init, subscribe, charge, etc.) |
+
+---
+
+## 🌟 Core Differentiators
+
 ## 🌟 Core Differentiators
 
 | | Sharded per-vault | **Pooled (this repo)** |
