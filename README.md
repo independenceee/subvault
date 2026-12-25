@@ -238,7 +238,3 @@ The Aiken suite covers attack scenarios including early charge, underpayment (in
 - The datum grows with member count; transaction size caps the pool at a few hundred members.
 - **Preprod only**; no backend database or mainnet deployment.
 - The provider must keep the seed UTxO unspent until pool initialization and must sign/ fund charge transactions.
-
-## License
-
-Private project (`"private": true`). No license has been declared yet — add one before distributing or publishing.
