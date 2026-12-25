@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/logo.svg" alt="Web3 Subscription Vault logo" width="144" height="144">
+  <img src="./public/logo.svg" alt="Web3 Subscription Vault logo" width="144" height="144">
 </p>
 
 <h1 align="center">Web3 Subscription Vault</h1>
