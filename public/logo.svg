@@ -1,64 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Web3 Subscription Vault logo">
   <defs>
-    <!-- Premium modern gradient -->
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b1120"/>
-      <stop offset="50%" stop-color="#111827"/>
-      <stop offset="100%" stop-color="#1e293b"/>
+    <linearGradient id="sv-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#151a27"/>
+      <stop offset="1" stop-color="#090b10"/>
     </linearGradient>
-    
-    <!-- Accent gradient -->
-    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366f1"/>
-      <stop offset="50%" stop-color="#8b5cf6"/>
-      <stop offset="100%" stop-color="#ec4899"/>
+    <linearGradient id="sv-mark" x1="140" y1="110" x2="380" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9a7dff"/>
+      <stop offset="0.55" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#22d3ee"/>
     </linearGradient>
-    
-    <!-- Glow filter -->
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="1.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    
-    <!-- Shadow filter -->
-    <filter id="shadow">
-      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="rgba(0,0,0,0.4)"/>
-    </filter>
+    <radialGradient id="sv-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sv-rim" x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3a4258"/>
+      <stop offset="1" stop-color="#171c28"/>
+    </linearGradient>
   </defs>
-  
-  <!-- Background with rounded corners -->
-  <rect width="140" height="140" rx="24" ry="24" fill="url(#bgGrad)"/>
-  
-  <!-- Subtle radial glow for modern feel -->
-  <ellipse cx="70" cy="70" rx="60" ry="60" fill="none" stroke="url(#accentGrad)" stroke-width="0.5" opacity="0.3"/>
-  
-  <!-- Main geometric vault symbol -->
-  <!-- Hexagon outline -->
-  <polygon points="70,25 108,60 108,100 70,135 32,100 32,60" 
-          fill="none" stroke="url(#accentGrad)" stroke-width="2" opacity="0.8"/>
-  
-  <!-- Vault inner shape - upward arrow in a circle -->
-  <circle cx="70" cy="72" r="24" fill="url(#accentGrad)" opacity="0.9"/>
-  
-  <!-- Upward arrow inside circle -->
-  <polygon points="70,55 80,85 70,77 60,85" fill="white" opacity="0.9"/>
-  
-  <!-- Connection dots -->
-  <circle cx="40" cy="45" r="2.5" fill="#f472b6" opacity="0.7"/>
-  <circle cx="100" cy="45" r="2.5" fill="#60a5fa" opacity="0.7"/>
-  <circle cx="40" cy="95" r="2.5" fill="#34d399" opacity="0.7"/>
-  <circle cx="100" cy="95" r="2.5" fill="#fbbf24" opacity="0.7"/>
-  
-  <!-- Cardano star accent -->
-  <path d="M70 30 L73 45 L88 45 L75 56 L80 70 L73 64 L66 70 L71 56 L58 45 L73 45 Z" 
-        fill="url(#accentGrad)" opacity="0.9"/>
-  
-  <!-- Text elements -->
-  <text x="70" y="126" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" 
-        font-size="13" font-weight="600" fill="#f1f5f9" text-anchor="middle">Vault</text>
-  <text x="70" y="140" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" 
-        font-size="7.5" fill="#94a3b8" text-anchor="middle" letter-spacing="1">SUBSCRIPTION</text>
+
+  <rect width="512" height="512" rx="118" fill="url(#sv-bg)"/>
+  <rect x="2" y="2" width="508" height="508" rx="116" fill="none" stroke="url(#sv-rim)" stroke-width="3"/>
+
+  <circle cx="256" cy="320" r="180" fill="url(#sv-glow)"/>
+
+  <!-- Vault / shield silhouette -->
+  <path d="M256 96 L390 156 L390 286 C390 362 332 418 256 448 C180 418 122 362 122 286 L122 156 Z"
+        fill="url(#sv-mark)" opacity="0.16"/>
+  <path d="M256 112 L374 166 L374 282 C374 346 324 398 256 426 C188 398 138 346 138 282 L138 166 Z"
+        fill="none" stroke="url(#sv-mark)" stroke-width="6" opacity="0.75"/>
+
+  <!-- V forged from the vault -->
+  <path d="M162 146 L256 386 L350 146 L294 146 L256 268 L218 146 Z" fill="url(#sv-mark)"/>
+  <path d="M238 146 L256 214 L274 146 Z" fill="#0b0e15" opacity="0.55"/>
+
+  <!-- Keyhole / pooled state core -->
+  <circle cx="256" cy="312" r="14" fill="#0b0e15"/>
+  <circle cx="256" cy="312" r="6" fill="#eafcff"/>
+  <path d="M256 326 L256 344" stroke="#eafcff" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Pool spark -->
+  <g fill="#22d3ee">
+    <path d="M256 366 L261 384 L279 389 L261 394 L256 412 L251 394 L233 389 L251 384 Z" opacity="0.95"/>
+    <circle cx="256" cy="389" r="4" fill="#eafcff"/>
+  </g>
+
+  <!-- Member nodes -->
+  <g fill="#22d3ee" opacity="0.85">
+    <circle cx="180" cy="220" r="6"/>
+    <circle cx="332" cy="220" r="6"/>
+    <circle cx="196" cy="350" r="5"/>
+    <circle cx="316" cy="350" r="5"/>
+  </g>
+  <g stroke="#22d3ee" stroke-linecap="round" opacity="0.55">
+    <path d="M180 220 L222 258" stroke-width="4"/>
+    <path d="M332 220 L290 258" stroke-width="4"/>
+  </g>
 </svg>
